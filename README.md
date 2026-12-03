@@ -41,6 +41,7 @@ Each MediaMP version is built against the following Compose Multiplatform (CMP) 
 
 | MediaMP version | CMP version |
 |:----------------|:------------|
+| 0.6.0 | 1.13.0 |
 | 0.4.0–0.5.3 | 1.12.0 |
 | 0.1.3–0.3.2 | 1.10.1 |
 | 0.0.1–0.1.2 | 1.7.1 |
@@ -51,6 +52,9 @@ API and require CMP 1.12.0 or newer. See [#67](https://github.com/open-ani/media
 
 With CMP 1.12.0, use Kotlin 2.3.20 or newer for Kotlin/Wasm and `compileSdk` 37 or newer
 for Android.
+
+MediaMP 0.6.0 is built with Kotlin 2.5.0. With CMP 1.13.0, use `compileSdk` 37.1 or newer and
+`minSdk` 24 or newer for Android.
 
 ### Version Catalogs
 
