@@ -213,10 +213,16 @@ public abstract class AbstractMediampPlayer(
         startPositionMillis: Long,
     ): OpenResult
 
-    /** Start/resume native playback. Report a fresh [TransportSnapshot] after returning. */
+    /**
+     * Start/resume native playback. Report a fresh [TransportSnapshot] once the native side
+     * has applied the command (read-after-command, spec §5).
+     */
     protected abstract fun playImpl()
 
-    /** Pause native playback. Report a fresh [TransportSnapshot] after returning. */
+    /**
+     * Pause native playback. Report a fresh [TransportSnapshot] once the native side has
+     * applied the command (read-after-command, spec §5).
+     */
     protected abstract fun pauseImpl()
 
     /**

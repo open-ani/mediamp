@@ -26,6 +26,7 @@ import org.openani.mediamp.features.MediaMetadata
 import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.features.Screenshots
 import org.openani.mediamp.io.SeekableInput
+import org.openani.mediamp.mpv.utils.awaitPauseLevel
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.SeekableInputMediaData
 import org.openani.mediamp.source.UriMediaData
@@ -264,11 +265,11 @@ class MpvMediampPlayerSmokeTest {
                 while (seekCompletions.isEmpty()) delay(50)
             }
 
-            // pause() flips the intent synchronously and applies it natively
-            // (read-after-command) before returning.
+            // pause() flips the intent synchronously; the native write follows off the
+            // machine thread.
             player.pause()
             assertFalse(player.state.value.playWhenReady)
-            assertTrue(handle.getPropertyBoolean("pause"), "pauseImpl must have applied 'pause' natively")
+            handle.awaitPauseLevel(paused = true)
 
             player.play()
             withTimeout(10_000) { player.state.first { it.isPlaying } }

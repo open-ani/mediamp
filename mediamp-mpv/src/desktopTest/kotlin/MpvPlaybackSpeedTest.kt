@@ -19,13 +19,13 @@ import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.mpv.utils.MpvTestMedia
 import org.openani.mediamp.mpv.utils.RangeFileServer
+import org.openani.mediamp.mpv.utils.awaitPauseLevel
 import org.openani.mediamp.playUri
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 /**
  * Playback speed against a real libmpv: the machine stores a rate set while the player is not
@@ -117,7 +117,7 @@ class MpvPlaybackSpeedTest {
             assertEquals(FAST_RATE.toDouble(), handle.nativeSpeed())
 
             player.pause()
-            assertTrue(handle.getPropertyBoolean("pause"))
+            handle.awaitPauseLevel(paused = true)
             speed.set(1f)
             assertEquals(FAST_RATE.toDouble(), handle.nativeSpeed(), "paused: stored only (spec section 6)")
 
