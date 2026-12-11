@@ -43,6 +43,7 @@ import org.openani.mediamp.mpv.internal.AsyncClosingFramePreview
 import org.openani.mediamp.mpv.internal.MPV_END_FILE_REASON_EOF
 import org.openani.mediamp.mpv.internal.MPV_END_FILE_REASON_ERROR
 import org.openani.mediamp.mpv.internal.MpvSessionAdapter
+import org.openani.mediamp.mpv.internal.MpvTransportCommands
 import org.openani.mediamp.mpv.internal.mpvErrorToPlaybackException
 import org.openani.mediamp.mpv.internal.runNativeTeardownSequence
 import org.openani.mediamp.source.MediaData
@@ -74,7 +75,8 @@ private fun buildSeekableInputLoadTarget(data: SeekableInputMediaData): String {
  *   so a bad source fails inside `setMediaData` (spec §3 — v1's defer-loadfile-to-resume is
  *   abolished).
  * - Transport levels (`pause`, `paused-for-cache`) are reported level-triggered, plus a
- *   read-after-command report after every [playImpl]/[pauseImpl] (spec §5).
+ *   read-after-command report once the `pause` writes of [playImpl]/[pauseImpl] have been
+ *   applied (spec §5). The writes run off the machine thread, see [MpvTransportCommands].
  * - `eof-reached` rising edge is the Ended fact; the keep-open auto-pause it entails is part
  *   of that fact and never reported as a transport change.
  * - Machine-issued seeks are completed by the `MPV_EVENT_SEEK` → `MPV_EVENT_PLAYBACK_RESTART`
@@ -164,6 +166,20 @@ abstract class JvmMpvMediampPlayer(
      */
     private var deferredVideoOutput: String? = null
 
+    /**
+     * Where the blocking `pause` writes run: one task at a time, in dispatch order. Tests
+     * substitute a slow one to hold a write in flight.
+     */
+    internal open val transportCommandDispatcher: CoroutineDispatcher
+        get() = Dispatchers.IO_.limitedParallelism(1)
+
+    // Lazy: reads the overridable dispatcher, which must not happen during construction.
+    private val transportCommands by lazy {
+        MpvTransportCommands(parentCoroutineContext[Job], transportCommandDispatcher) { paused ->
+            handle.setPropertyBoolean("pause", paused)
+        }
+    }
+
     private val audioLevelController = MpvAudioLevelController(handle)
     private val buffering = MpvBuffering(state)
     private val networkStats = MpvNetworkStats()
@@ -209,13 +225,13 @@ abstract class JvmMpvMediampPlayer(
                     // be reported as a transport change (spec §5). eof-reached is read live
                     // because mpv may deliver this notification before the eof-reached one.
                     if (value && (adapter.eofReached || handle.getPropertyBoolean("eof-reached"))) return
-                    adapter.session.reportTransport(liveTransportSnapshot())
+                    reportTransportChange(adapter)
                 }
 
                 "demuxer-cache-idle" -> networkStats.onCacheIdle(value)
 
                 "paused-for-cache" -> {
-                    sessionAdapter?.session?.reportTransport(liveTransportSnapshot())
+                    sessionAdapter?.let { reportTransportChange(it) }
                 }
 
                 "mute" -> audioLevelController.onMuteChanged(value)
@@ -652,8 +668,8 @@ abstract class JvmMpvMediampPlayer(
         try {
             // Apply the requested intent natively BEFORE loadfile (spec §5 open handoff):
             // the file starts in the requested transport state instead of being toggled
-            // afterwards.
-            handle.setPropertyBoolean("pause", !playWhenReady)
+            // afterwards. Ordered after the commands still queued for the previous session.
+            transportCommands.apply(paused = !playWhenReady)
             sessionAdapter = adapter
 
             // The start position is applied as part of the open itself (spec §3) — it is
@@ -713,14 +729,23 @@ abstract class JvmMpvMediampPlayer(
         }
     }
 
-    override fun playImpl() {
-        handle.setPropertyBoolean("pause", false)
-        reportTransportAfterCommand()
-    }
+    override fun playImpl() = issueTransportCommand(paused = false)
 
-    override fun pauseImpl() {
-        handle.setPropertyBoolean("pause", true)
-        reportTransportAfterCommand()
+    override fun pauseImpl() = issueTransportCommand(paused = true)
+
+    /**
+     * Read-after-command (spec §5): the actual native transport level is reported once the
+     * write has been applied — even when it was a native no-op or failed — reconciliation
+     * converges on observations, never on expectations. The report belongs to the session the
+     * command was issued for, so it is dropped when that session is gone by then.
+     */
+    private fun issueTransportCommand(paused: Boolean) {
+        val adapter = sessionAdapter
+        transportCommands.issue(paused) {
+            if (!nativeTeardownStarted) {
+                adapter?.session?.reportTransport(liveTransportSnapshot())
+            }
+        }
     }
 
     override fun seekImpl(positionMillis: Long, seekGeneration: Int) {
@@ -776,6 +801,7 @@ abstract class JvmMpvMediampPlayer(
         // joins mpv's demux threads (a blocked read holds the native stream lock).
         inputAwaitParent.cancel()
         videoOutputScope.cancel()
+        transportCommands.cancel()
         sessionAdapter = null
         (framePreview as? AutoCloseable)?.close()
         mediaMetadata.clear()
@@ -831,12 +857,13 @@ abstract class JvmMpvMediampPlayer(
     // endregion
 
     /**
-     * Read-after-command (spec §5): report the actual native transport level after every
-     * play/pause command — even when the command was a native no-op or failed —
-     * reconciliation converges on observations, never on expectations.
+     * Reports a native transport change observed by the event listener. Held back while
+     * transport commands are pending: the level is then still on its way to the machine's
+     * intent, and the last pending command reports where it settled.
      */
-    private fun reportTransportAfterCommand() {
-        sessionAdapter?.session?.reportTransport(liveTransportSnapshot())
+    private fun reportTransportChange(adapter: MpvSessionAdapter) {
+        if (transportCommands.hasPending) return
+        adapter.session.reportTransport(liveTransportSnapshot())
     }
 
     /**

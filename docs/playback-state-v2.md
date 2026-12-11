@@ -284,9 +284,13 @@ data class TransportSnapshot(
   handler with `finished == true`; web `seeked`.
 - **Intent reconciliation (no expectation queues).** The machine owns `desiredPlayWhenReady`.
   Adapters report the native transport level via `reportTransport` — on every native change
-  AND synchronously after every `playImpl`/`pauseImpl` return (read-after-command: every
-  command yields ≥ 1 observation even when it was a native no-op; this is what kills
-  stale-expectation desync — there are no expectations). Machine rule on each report:
+  AND after every `playImpl`/`pauseImpl` (read-after-command: every command is followed by
+  ≥ 1 observation even when it was a native no-op; this is what kills stale-expectation
+  desync — there are no expectations). The read-after-command report is made before the
+  `*Impl` call returns, unless the native command blocks until the engine has applied it
+  (mpv, §6): such an adapter applies its commands off the machine thread in issue order,
+  reports after the last queued one has been applied, and reports no level in between.
+  Machine rule on each report:
   - `observed == desired` → in sync; clear the *applying* flag.
   - `observed != desired` and *applying* (a machine-issued intent command has not yet been
     followed by its read-after-command report) → re-command the desired value, bounded by an
@@ -408,6 +412,18 @@ for a saved-position-at-end resume).
   external play (Control-Center resume resets AVPlayer's rate to 1.0). The re-apply is
   unconditional, also at 1.0, because the backend may still run at the rate applied before
   playback stopped (a 1.0 stored during a stall or pause would otherwise never reach it).
+- **Transport commands that block** (mpv): `mpv_set_property` returns only after mpv's core
+  thread has applied the change, and unpausing restarts the audio output there — tens of
+  milliseconds on CoreAudio once the audio unit has been stopped for idling. The machine
+  thread is normally the UI thread, so the JVM adapter (desktop, Android) applies `pause` writes on a
+  background thread, in issue order; `openImpl` sends its own level through the same queue,
+  so a write still queued for the previous session cannot land after it. While writes are
+  queued, the native level lags behind the intent the machine has committed. That lag is not
+  an observation: reported, it would be re-commanded, or adopted as an external change once
+  a matching report had ended the applying window. The adapter therefore holds its transport
+  reports back until the last queued write has been applied and then reports the level once
+  (§5 read-after-command). A seek completion still carries the live level; a lagging one can
+  cost a redundant re-command.
 - **External intent sources** (wired via the §5 echo accounting): exo — every
   `onPlayWhenReadyChanged` goes through `reportNativePlayWhenReady` (media-session commands
   arrive with reason `USER_REQUEST`; reason codes are not trusted); avkit — audio-session

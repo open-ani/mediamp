@@ -14,9 +14,10 @@ import org.openani.mediamp.metadata.MediaProperties
  * A level-triggered observation of the backend's native transport, reported by backend
  * adapters via [PlaybackSessionHandle.reportTransport].
  *
- * Adapters report a fresh snapshot on every native change AND synchronously after every
- * `playImpl`/`pauseImpl` return (read-after-command) — so every command yields at least one
- * observation even when it was a native no-op.
+ * Adapters report a fresh snapshot on every native change AND after every
+ * `playImpl`/`pauseImpl` (read-after-command) — so every command is followed by at least one
+ * observation even when it was a native no-op. The report is made before the `*Impl` call
+ * returns, unless the native command blocks until the engine has applied it (spec §5).
  */
 public class TransportSnapshot(
     /** The backend's current native play/pause intent (level, not edge). */

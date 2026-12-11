@@ -9,6 +9,9 @@
 package org.openani.mediamp.mpv.utils
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import org.openani.mediamp.mpv.MPVHandle
 import org.openani.mediamp.mpv.MpvMediampPlayer
 import java.io.File
 import java.io.IOException
@@ -94,6 +97,16 @@ internal object MpvTestMedia {
         process.inputStream.readAllBytes()
         if (!process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0) return null
         return target
+    }
+}
+
+/**
+ * Suspends until mpv has applied the given `pause` level. `play()` and `pause()` commit the
+ * intent and return; the native write follows off the machine thread.
+ */
+internal suspend fun MPVHandle.awaitPauseLevel(paused: Boolean) {
+    withTimeout(10_000) {
+        while (getPropertyBoolean("pause") != paused) delay(10)
     }
 }
 
