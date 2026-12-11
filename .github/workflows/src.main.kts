@@ -1140,6 +1140,11 @@ class WithMatrix(
             )
         }
         if (matrix.isMacOSX64) {
+            // Homebrew 不为 Intel macOS 构建 bottle. 必须排在所有 brew install 之前, 原因见脚本.
+            run(
+                name = "Pin Homebrew formulae for macOS Intel",
+                command = shell($$"""chmod +x ./ci-helper/pin-homebrew-core-macos-x64.sh && ./ci-helper/pin-homebrew-core-macos-x64.sh"""),
+            )
             run(
                 name = "Install dependencies for macOS",
                 command = shell($$"""brew install nasm"""),
