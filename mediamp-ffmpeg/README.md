@@ -156,6 +156,9 @@ This produces `build/apple-xcframework/MediampFFmpegKit.xcframework` from two ge
 - `ios-arm64`
 - `ios-arm64-simulator`
 
+Both slices target iOS 15.1. The FFmpeg compiler/linker flags and framework `MinimumOSVersion`
+share `IOS_DEPLOYMENT_TARGET` in `buildSrc/src/main/kotlin/ffmpeg/FfmpegTargets.kt`.
+
 Repository-local behavior:
 
 - `mediamp-ffmpeg` configures Kotlin/Native cinterop against the generated `MediampFFmpegKit.framework` slices.
