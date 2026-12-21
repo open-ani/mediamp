@@ -490,11 +490,21 @@ private fun macosTarget(name: String, arch: String): FfmpegBuildTarget = FfmpegB
 // iOS (static libs packaged as an Apple framework; no JVM runtime)
 // ---------------------------------------------------------------------------------------
 
+internal const val IOS_DEPLOYMENT_TARGET = "15.1"
+
 internal fun FfmpegBuildContext.iosArm64Target(): FfmpegBuildTarget =
-    iosTarget(name = "IosArm64", sdk = "iphoneos", versionMinFlag = "-miphoneos-version-min=16.0")
+    iosTarget(
+        name = "IosArm64",
+        sdk = "iphoneos",
+        versionMinFlag = "-miphoneos-version-min=$IOS_DEPLOYMENT_TARGET",
+    )
 
 internal fun FfmpegBuildContext.iosSimulatorArm64Target(): FfmpegBuildTarget =
-    iosTarget(name = "IosSimulatorArm64", sdk = "iphonesimulator", versionMinFlag = "-miphonesimulator-version-min=16.0")
+    iosTarget(
+        name = "IosSimulatorArm64",
+        sdk = "iphonesimulator",
+        versionMinFlag = "-miphonesimulator-version-min=$IOS_DEPLOYMENT_TARGET",
+    )
 
 private fun FfmpegBuildContext.iosTarget(
     name: String,

@@ -274,7 +274,7 @@ private fun buildAppleFrameworkInfoPlist(
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>MinimumOSVersion</key>
-    <string>16.0</string>
+    <string>$IOS_DEPLOYMENT_TARGET</string>
 </dict>
 </plist>
 """.trimIndent() + "\n"
