@@ -823,7 +823,14 @@ private fun bundleAppleExternalDependencies(
                     ?: error("Cannot resolve dylib dependency '$dep' of ${source.absolutePath}.")
                 // otool -L includes the dylib's own install name.
                 if (real == machO) return@inner
-                val bundled = libDir.resolve(real.name)
+                // A library that is already in the runtime keeps the name it is loaded by,
+                // also when that name is a link (libavcodec.62.dylib -> libavcodec.62.11.100.dylib).
+                // The runtime jar stores each name as a file of its own, and the FFmpeg
+                // libraries are loaded by their major-version names by everything else in the
+                // process, mediamp-ffmpeg's JNI wrapper included: a reference by another
+                // name would load a second copy of the library next to the first.
+                val bundledName = existing?.name ?: real.name
+                val bundled = libDir.resolve(bundledName)
                 if (!bundled.exists()) {
                     real.copyTo(bundled)
                     origins[bundled.canonicalFile] = real
@@ -833,17 +840,17 @@ private fun bundleAppleExternalDependencies(
                     execOperations.exec {
                         commandLine(
                             "xcrun", "install_name_tool",
-                            "-id", "@loader_path/${real.name}",
+                            "-id", "@loader_path/$bundledName",
                             bundled.absolutePath,
                         )
                     }
-                    copied.add(real.name)
+                    copied.add(bundledName)
                     changed = true
                 }
                 execOperations.exec {
                     commandLine(
                         "xcrun", "install_name_tool",
-                        "-change", dep, "@loader_path/${real.name}",
+                        "-change", dep, "@loader_path/$bundledName",
                         machO.absolutePath,
                     )
                     isIgnoreExitValue = true

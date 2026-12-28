@@ -9,3 +9,6 @@
 [submodule "mediamp-ffmpeg/dav1d"]
 	path = mediamp-ffmpeg/dav1d
 	url = https://github.com/videolan/dav1d.git
+[submodule "mediamp-ffmpeg/libass"]
+	path = mediamp-ffmpeg/libass
+	url = https://github.com/libass/libass.git
