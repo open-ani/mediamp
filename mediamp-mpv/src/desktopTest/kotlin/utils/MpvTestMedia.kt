@@ -66,6 +66,26 @@ internal object MpvTestMedia {
         return true
     }
 
+    /**
+     * Runs [command] and tells whether it exited with 0 within [timeoutSeconds]. A command
+     * that is still running by then is killed.
+     *
+     * The output goes nowhere rather than into a pipe: a child blocks for good once a pipe
+     * that nobody reads is full, which takes 4 KiB on Windows, and the version banner of the
+     * bundled ffmpeg lists every configure flag and is longer than that.
+     */
+    fun runQuietly(command: List<String>, timeoutSeconds: Long = 60): Boolean = runCatching {
+        val process = ProcessBuilder(command)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            return@runCatching false
+        }
+        process.exitValue() == 0
+    }.getOrDefault(false)
+
     fun findFfmpeg(): String? =
         listOfNotNull(
             devNativeDir()?.resolve("ffmpeg.exe")?.absolutePath,
@@ -74,7 +94,7 @@ internal object MpvTestMedia {
             "ffmpeg",
             "ffmpeg.exe",
         )
-            .firstOrNull { runCatching { ProcessBuilder(it, "-version").start().waitFor() }.getOrNull() == 0 }
+            .firstOrNull { runQuietly(listOf(it, "-version"), timeoutSeconds = 30) }
 
     /**
      * An audio+video test clip of [seconds] seconds with the `moov` atom up front
@@ -86,17 +106,17 @@ internal object MpvTestMedia {
         val target = File(System.getProperty("java.io.tmpdir"), "mediamp-mpv-test-clip-${seconds}s.mp4")
         if (target.isFile && target.length() > 0) return target
         val ffmpeg = findFfmpeg() ?: return null
-        val process = ProcessBuilder(
-            ffmpeg, "-y",
-            "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
-            "-t", seconds.toString(), "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac",
-            "-movflags", "+faststart",
-            target.absolutePath,
-        ).redirectErrorStream(true).start()
-        process.inputStream.readAllBytes()
-        if (!process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0) return null
-        return target
+        val generated = runQuietly(
+            listOf(
+                ffmpeg, "-y",
+                "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+                "-t", seconds.toString(), "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac",
+                "-movflags", "+faststart",
+                target.absolutePath,
+            ),
+        )
+        return target.takeIf { generated }
     }
 }
 

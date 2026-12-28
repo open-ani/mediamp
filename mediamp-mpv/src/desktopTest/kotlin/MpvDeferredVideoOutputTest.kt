@@ -22,7 +22,6 @@ import org.openani.mediamp.mpv.utils.MpvTestMedia
 import org.openani.mediamp.playUri
 import java.io.File
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -75,16 +74,17 @@ class MpvDeferredVideoOutputTest {
         if (target.isFile && target.length() > 0) return target
         val ffmpeg = MpvTestMedia.findFfmpeg() ?: return null
         for (encoder in listOf("libx264", "h264_videotoolbox", "h264_mf")) {
-            val process = ProcessBuilder(
-                ffmpeg, "-y",
-                "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
-                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
-                "-t", "8", "-c:v", encoder, "-g", "1000", "-sc_threshold", "0",
-                "-pix_fmt", "yuv420p", "-c:a", "aac",
-                target.absolutePath,
-            ).redirectErrorStream(true).start()
-            process.inputStream.readAllBytes()
-            if (process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0) return target
+            val generated = MpvTestMedia.runQuietly(
+                listOf(
+                    ffmpeg, "-y",
+                    "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+                    "-t", "8", "-c:v", encoder, "-g", "1000", "-sc_threshold", "0",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac",
+                    target.absolutePath,
+                ),
+            )
+            if (generated) return target
         }
         target.delete()
         return null

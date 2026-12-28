@@ -26,6 +26,7 @@ import org.openani.mediamp.features.MediaMetadata
 import org.openani.mediamp.features.PlaybackSpeed
 import org.openani.mediamp.features.Screenshots
 import org.openani.mediamp.io.SeekableInput
+import org.openani.mediamp.mpv.utils.MpvTestMedia
 import org.openani.mediamp.mpv.utils.awaitPauseLevel
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.SeekableInputMediaData
@@ -100,7 +101,7 @@ class MpvMediampPlayerSmokeTest {
             "ffmpeg",
             "ffmpeg.exe",
         )
-            .firstOrNull { runCatching { ProcessBuilder(it, "-version").start().waitFor() }.getOrNull() == 0 }
+            .firstOrNull { MpvTestMedia.runQuietly(listOf(it, "-version"), timeoutSeconds = 30) }
 
     private fun runFfmpeg(vararg args: String): Boolean {
         val ffmpeg = findFfmpeg() ?: return false
