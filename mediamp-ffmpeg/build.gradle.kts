@@ -56,6 +56,11 @@ kotlin {
             binaries.configureEach {
                 linkerOpts("-F$frameworkSearchPathValue", "-framework", "MediampFFmpegKit")
             }
+            // A test executable has no app bundle to embed the framework in; it loads the
+            // framework from where the build put it.
+            binaries.withType(org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable::class.java).configureEach {
+                linkerOpts("-rpath", frameworkSearchPathValue)
+            }
 
             if (project.tasks.names.contains(frameworkTaskName)) {
                 project.tasks.named("cinteropMediampffmpegkit$capitalizedTargetName") {
@@ -69,4 +74,24 @@ kotlin {
                 }
             }
         }
+}
+
+// FFmpegKitRuntimeTest runs real commands against the runtime assembled for this host. A
+// build that leaves the host's FFmpeg target out (mediamp.ffmpeg.buildvariant) has no such
+// runtime; the test then finds no directory and has nothing to run.
+val hostFfmpegTargetName = when (getOs()) {
+    Os.Windows -> if (getArch() == Arch.AARCH64) "WindowsArm64" else "WindowsX64"
+    Os.Linux -> "LinuxX64"
+    Os.MacOS -> if (getArch() == Arch.AARCH64) "MacosArm64" else "MacosX64"
+    else -> null
+}
+tasks.withType<Test>().matching { it.name == "desktopTest" }.configureEach {
+    val assembleTaskName = hostFfmpegTargetName?.let { "ffmpegAssemble$it" }
+    if (assembleTaskName != null && assembleTaskName in tasks.names) {
+        dependsOn(assembleTaskName)
+        systemProperty(
+            "mediamp.ffmpeg.test.runtime.dir",
+            layout.buildDirectory.dir("ffmpeg-output/$hostFfmpegTargetName").get().asFile.absolutePath,
+        )
+    }
 }

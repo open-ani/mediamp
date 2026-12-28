@@ -197,7 +197,14 @@ private fun buildAppleFrameworkBinary(
             require(it.isFile) { "Expected FFmpeg static library at ${it.absolutePath}" }
         }
     }.joinToString(" ") { shellQuote(pathForShell(it, windowsMsys = false)) }
-    val extraLibs = expandMakeVariables(config["EXTRALIBS"].orEmpty(), config).trim()
+    // The FFmpeg libraries are static here, so what each of them links against has to be
+    // repeated on this link line: the system frameworks (VideoToolbox, Security, ...) and
+    // the static dependencies (libass and its font stack for libavfilter). Repeats across
+    // libraries are harmless to the linker.
+    val extraLibs = (listOf("EXTRALIBS") + ffmpegLibNames.map { "EXTRALIBS-$it" })
+        .map { key -> expandMakeVariables(config[key].orEmpty(), config).trim() }
+        .filter(String::isNotEmpty)
+        .joinToString(" ")
 
     val command = buildString {
         append(expandMakeVariables(config.getValue("CC"), config))

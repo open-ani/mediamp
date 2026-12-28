@@ -8,6 +8,8 @@
 
 package org.openani.mediamp.ffmpeg
 
+import kotlinx.coroutines.flow.StateFlow
+
 /**
  * Cross-platform entry point for executing the FFmpeg command-line tool.
  *
@@ -17,6 +19,16 @@ package org.openani.mediamp.ffmpeg
  */
 public expect class FFmpegKit() {
     public companion object {
+        /**
+         * Number of [execute] calls that are waiting because another command is running.
+         *
+         * A process runs one FFmpeg command at a time, in the order the calls were made. A
+         * caller that keeps a command running for a long time, such as a live transcode,
+         * can watch this to notice that someone else needs FFmpeg and cancel its own call
+         * to let them through.
+         */
+        public val pendingExecutions: StateFlow<Int>
+
         /**
          * Set a process-wide FFmpeg log handler.
          *
@@ -45,9 +57,26 @@ public expect class FFmpegKit() {
     /**
      * Execute an FFmpeg command and wait for it to complete.
      *
+     * If another command is running, this call first waits for its turn (see
+     * [pendingExecutions]).
+     *
+     * Cancelling the calling coroutine stops the command: FFmpeg is asked to return as soon
+     * as possible, including when it is blocked reading its input or still opening it, and
+     * this function throws [kotlinx.coroutines.CancellationException] once FFmpeg has
+     * actually returned. Output files of a cancelled command are left incomplete. A call
+     * cancelled while still waiting for its turn never starts FFmpeg.
+     *
      * @param args command-line arguments passed to the ffmpeg executable
      *             (e.g. `listOf("-i", "input.ts", "-c", "copy", "output.mp4")`)
-     * @return the result containing exit code, stdout, and stderr
+     * @return the result containing the exit code
      */
     public suspend fun execute(args: List<String>): FFmpegResult
+
+    /**
+     * Same as [execute], additionally delivering the log lines of this command to
+     * [logHandler]. The process-wide handler set by [setLogHandler] still receives them.
+     *
+     * [logHandler] is called on FFmpeg's threads, one line at a time, never concurrently.
+     */
+    public suspend fun execute(args: List<String>, logHandler: FFmpegLogHandler?): FFmpegResult
 }

@@ -28,7 +28,7 @@ internal fun registerHostFfmpegTasks(context: FfmpegBuildContext) {
             taskNameInfix = "Ffmpeg",
             taskGroup = "ffmpeg",
             sourceDisplayName = "FFmpeg",
-            patchFiles = listOf(context.ffmpegPatch),
+            patchFiles = context.ffmpegPatches,
             sourceDir = context.ffmpegSrcDir,
             outputDir = sourceTemplateDir,
             markerFileRelativePath = "configure",
@@ -141,10 +141,41 @@ private fun registerFfmpegTasks(
         null
     }
 
+    val libassInstall = project.layout.buildDirectory.dir("libass/${target.name}/install")
+    val libassProbes = if (msys2Dir != null) {
+        listOf(listOf(msys2Dir.resolve("usr/bin/pacman.exe").absolutePath, "-Q") + target.libassMsys2Packages)
+    } else {
+        listOf(listOf("meson", "--version"), listOf("ninja", "--version"))
+    } + target.toolchainProbes
+    val libassBuildTask = project.tasks.register<LibassBuildTask>("libassBuild${target.name}") {
+        group = "ffmpeg"
+        description = "Build libass (subtitle rendering) for ${target.name}"
+        sourceDir.set(context.libassSrcDir)
+        wrapFiles.set(libassDependencyWraps)
+        mesonArgs.set(libassCommonMesonArgs + target.libassMesonArgs)
+        target.libassCrossFile?.let { crossFileContent.set(it) }
+        shell.set(target.shell)
+        envVars.set(target.env)
+        hostOsName.set(context.hostOs.name)
+        msys2Packages.set(target.libassMsys2Packages)
+        msysSubsystem.set(target.msysSubsystem)
+        this.toolchainFingerprint.set(project.toolchainFingerprint(libassProbes))
+        buildDirPath.set(project.layout.buildDirectory.dir("libass/${target.name}/build"))
+        packageCacheDir.set(project.layout.buildDirectory.dir("libass/packagecache"))
+        this.installDir.set(libassInstall)
+        this.buildStamp.set(project.layout.buildDirectory.file("libass/${target.name}/.build_stamp"))
+        if (msys2Dir != null) {
+            this.msys2Dir.set(msys2Dir)
+        }
+    }
+
     val toolchainConfigSummary = buildDir.map {
         sanitizedFfmpegToolchainSummary(
             it.asFile,
-            extraRoots = if (target.dav1dEnabled) listOf(dav1dInstall.get().asFile) else emptyList(),
+            extraRoots = listOfNotNull(
+                dav1dInstall.get().asFile.takeIf { target.dav1dEnabled },
+                libassInstall.get().asFile,
+            ),
         )
     }
 
@@ -156,6 +187,8 @@ private fun registerFfmpegTasks(
             dependsOn(dav1dBuildTask)
             this.dav1dInstallDir.set(dav1dInstall)
         }
+        this.libassInstallDir.set(libassBuildTask.flatMap { it.installDir })
+        isolatePkgConfig.set(target.libassCrossFile != null)
         this.sourceTemplateDir.set(templateSnapshotDir)
         configureFlags.set(commonConfigureFlags + target.configureFlags)
         shell.set(target.shell)
@@ -179,6 +212,7 @@ private fun registerFfmpegTasks(
         if (dav1dBuildTask != null) {
             this.dav1dInstallDir.set(dav1dInstall)
         }
+        this.libassInstallDir.set(libassBuildTask.flatMap { it.installDir })
         this.configStamp.set(configStamp)
         shell.set(target.shell)
         envVars.set(target.env)

@@ -9,29 +9,43 @@
 package org.openani.mediamp.ffmpeg
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Shared JVM implementation for running FFmpeg inside the current process via JNI.
  */
 internal object JvmFFmpegProcess {
-    private val executionLock = Any()
     private val logDispatchLock = Any()
     private var configuredLogHandler: FFmpegLogHandler? = null
     private var activeLogCollector: FFmpegLogLineCollector? = null
 
+    private val queue = FFmpegExecutionQueue(
+        requestCancel = ::cancelNative,
+        clearCancel = ::clearCancelNative,
+    )
+
+    val pendingExecutions: StateFlow<Int> get() = queue.pending
+
+    /**
+     * The native library must be loaded before the first call: the queue talks to it as soon
+     * as a turn starts.
+     *
+     * @param prepare runs right before the command, when it is this call's turn.
+     */
     suspend fun execute(
         args: List<String>,
-    ): FFmpegResult = withContext(Dispatchers.IO) {
-        synchronized(executionLock) {
-            val collector = FFmpegLogLineCollector { message ->
-                configuredLogHandler?.onLog(message)
-            }
-            val exitCode = withActiveLogCollector(collector) {
-                executeNative(args.toTypedArray())
-            }
-            FFmpegResult(exitCode = exitCode)
+        logHandler: FFmpegLogHandler?,
+        prepare: () -> Unit = {},
+    ): FFmpegResult = queue.execute(Dispatchers.IO) {
+        prepare()
+        val collector = FFmpegLogLineCollector { message ->
+            configuredLogHandler?.onLog(message)
+            logHandler?.onLog(message)
         }
+        val exitCode = withActiveLogCollector(collector) {
+            executeNative(args.toTypedArray())
+        }
+        FFmpegResult(exitCode = exitCode)
     }
 
     fun setLogHandler(handler: FFmpegLogHandler?) {
@@ -59,6 +73,12 @@ internal object JvmFFmpegProcess {
 
     @JvmStatic
     private external fun executeNative(args: Array<String>): Int
+
+    @JvmStatic
+    private external fun cancelNative()
+
+    @JvmStatic
+    private external fun clearCancelNative()
 
     @JvmStatic
     external fun initializeAndroidContext(appContext: Any)

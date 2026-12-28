@@ -74,6 +74,20 @@ internal data class FfmpegBuildTarget(
     val dav1dMesonArgs: List<String> = emptyList(),
     /** MSYS2 packages the dav1d meson build needs (Windows targets). */
     val dav1dMsys2Packages: List<String> = emptyList(),
+
+    // ---- libass (subtitle burn-in) ----
+
+    /**
+     * Per-target `meson setup` arguments for the libass build, appended to
+     * [libassCommonMesonArgs]: the system font provider, assembly, deployment target.
+     * libass is built for every target and linked statically into libavfilter
+     * (`--enable-libass --enable-filter=subtitles` in [commonConfigureFlags]).
+     */
+    val libassMesonArgs: List<String> = emptyList(),
+    /** Meson cross file for cross-compiled targets (Android, iOS); null for native builds. */
+    val libassCrossFile: String? = null,
+    /** MSYS2 packages the libass meson build needs (Windows hosts). */
+    val libassMsys2Packages: List<String> = emptyList(),
 )
 
 // ---------------------------------------------------------------------------------------
@@ -118,6 +132,9 @@ internal val commonConfigureFlags: List<String> = buildList {
     add("--enable-encoder=mpeg4")
     add("--enable-encoder=aac")
     add("--enable-encoder=srt")
+    // What `-f null -` encodes to, for runs that only test whether a pipeline works.
+    add("--enable-encoder=wrapped_avframe")
+    add("--enable-encoder=pcm_s16le")
     add("--enable-decoder=aac")
     add("--enable-decoder=opus")
     add("--enable-decoder=mp3")
@@ -179,6 +196,9 @@ internal val commonConfigureFlags: List<String> = buildList {
     add("--enable-muxer=mp4")
     add("--enable-muxer=matroska")
     add("--enable-muxer=mpegts")
+    // Transcoding to HLS: mpegts segments written by the hls muxer.
+    add("--enable-muxer=hls")
+    add("--enable-muxer=null")
     add("--enable-demuxer=mpegts")
     add("--enable-demuxer=mov")
     add("--enable-demuxer=matroska")
@@ -235,6 +255,16 @@ internal val commonConfigureFlags: List<String> = buildList {
     add("--enable-filter=testsrc2")
     add("--enable-filter=anull")
     add("--enable-filter=null")
+    add("--enable-filter=format")
+    add("--enable-filter=aformat")
+    add("--enable-filter=fps")
+    add("--enable-filter=setpts")
+    add("--enable-filter=asetpts")
+    // Burning subtitles into the picture. libass is built per target by LibassBuildTask
+    // and linked statically into libavfilter; the ass filter is left out because the
+    // subtitles filter reads .ass files as well.
+    add("--enable-libass")
+    add("--enable-filter=subtitles")
     add("--enable-indev=lavfi")
     add("--enable-swresample")
     add("--enable-swscale")
@@ -316,6 +346,83 @@ private val dav1dFlags: List<String> = listOf(
     "--enable-decoder=libdav1d",
 )
 
+// H.264 encoding uses the encoder each system already has, so the runtime stays LGPL and
+// carries no encoder library of its own. Every platform's flag group below enables one
+// (two on Linux); which encoder actually works is a property of the machine, so callers
+// should try it before relying on it.
+
+// VideoToolbox H.264 encoder (macOS and iOS). Depends on the videotoolbox hwcontext that
+// [macosVideotoolboxFlags] / [iosVideotoolboxFlags] enable.
+private val videotoolboxEncoderFlags: List<String> = listOf(
+    "--enable-encoder=h264_videotoolbox",
+)
+
+// iOS decodes H.264 and HEVC in hardware when transcoding: software decoding of 1080p
+// HEVC alone can use up a phone's real-time budget.
+private val iosVideotoolboxFlags: List<String> = listOf(
+    "--enable-videotoolbox",
+    "--enable-hwaccel=h264_videotoolbox",
+    "--enable-hwaccel=hevc_videotoolbox",
+)
+
+// Media Foundation H.264 encoder (Windows): the hardware encoder MFT when there is one,
+// otherwise Microsoft's software encoder.
+private val windowsMediaFoundationFlags: List<String> = listOf(
+    "--enable-mediafoundation",
+    "--enable-encoder=h264_mf",
+)
+
+// Linux has no system-wide H.264 encoder; the two GPU APIs cover Intel/AMD (VAAPI) and
+// NVIDIA (NVENC). Both load their driver libraries at runtime, and the build needs only
+// the headers the hwaccel flags above already require. hwupload moves software frames
+// (after the subtitles filter) onto the VAAPI device.
+private val linuxHardwareEncoderFlags: List<String> = listOf(
+    "--enable-encoder=h264_vaapi",
+    "--enable-nvenc",
+    "--enable-encoder=h264_nvenc",
+    "--enable-filter=hwupload",
+)
+
+// MediaCodec (Android): the H.264 encoder, and hardware decoders for the codecs the
+// trimmed software set would otherwise have to decode on a phone's CPU. MediaCodec is
+// reached through JNI, which FFmpegKit sets up (av_jni_set_java_vm) before each command.
+private val androidMediacodecFlags: List<String> = listOf(
+    "--enable-mediacodec",
+    "--enable-encoder=h264_mediacodec",
+    // The encoder rounds the picture up to whole macroblocks and crops it back with this
+    // filter (1080 lines are coded as 1088). FFmpeg's configure means to select it for the
+    // encoder but misspells the component name, so under --disable-everything it has to be
+    // enabled by hand; without it every size that is not a multiple of 16 fails to encode.
+    "--enable-bsf=h264_metadata",
+    "--enable-decoder=h264_mediacodec",
+    "--enable-decoder=hevc_mediacodec",
+    "--enable-decoder=vp9_mediacodec",
+    "--enable-decoder=av1_mediacodec",
+)
+
+// Plain HTTP only: enough to read a stream served on the loopback interface. TLS stays
+// off on Android until a cross-compiled TLS backend is wired in for this target family.
+private val androidPlainHttpFlags: List<String> = listOf(
+    "--enable-protocol=tcp",
+    "--enable-protocol=http",
+)
+
+// libass font providers. Where the system has one, a script's font families resolve
+// against the installed fonts; elsewhere (Linux, Android) libass is built without a
+// provider and relies on the subtitles filter's default_font option.
+//
+// On Apple systems FreeType is also built with HVF, the outline format of the system's
+// Chinese font since macOS 15.4 / iOS 18.4 (PingFang); without it FreeType cannot open that
+// font at all, and iOS has no other font covering Simplified Chinese. HVF glyphs are
+// rasterized by the system's libhvf. FreeType checks for it at runtime and the linker
+// weak-loads it, so the deployment target stays where it is.
+private val libassCoreTextArgs: List<String> =
+    listOf("-Dcoretext=enabled", "-Ddirectwrite=disabled", "-Dfreetype2:hvf=enabled")
+private val libassDirectWriteArgs: List<String> =
+    listOf("-Dcoretext=disabled", "-Ddirectwrite=enabled", "-Dfreetype2:hvf=disabled")
+private val libassNoFontProviderArgs: List<String> =
+    listOf("-Dcoretext=disabled", "-Ddirectwrite=disabled", "-Dfreetype2:hvf=disabled")
+
 // ---------------------------------------------------------------------------------------
 // Windows
 // ---------------------------------------------------------------------------------------
@@ -342,7 +449,7 @@ private fun FfmpegBuildContext.windowsX64Target(): FfmpegBuildTarget {
             "--target-os=mingw32",
             "--cc=${msys2Dir.resolve("ucrt64/bin/gcc.exe").absolutePath.toMsysPath()}",
             "--cxx=${msys2Dir.resolve("ucrt64/bin/g++.exe").absolutePath.toMsysPath()}",
-        ) + opensslHttpTlsFlags + windowsD3d11vaFlags + dav1dFlags,
+        ) + opensslHttpTlsFlags + windowsD3d11vaFlags + dav1dFlags + windowsMediaFoundationFlags,
         env = mapOf("MSYSTEM" to "UCRT64"),
         shell = msys2Dir.resolve("usr/bin/bash.exe").absolutePath,
         libExtension = "dll",
@@ -361,6 +468,16 @@ private fun FfmpegBuildContext.windowsX64Target(): FfmpegBuildTarget {
             "mingw-w64-ucrt-x86_64-meson",
             "mingw-w64-ucrt-x86_64-ninja",
             "mingw-w64-ucrt-x86_64-nasm",
+        ),
+        libassMesonArgs = libassDirectWriteArgs,
+        libassMsys2Packages = listOf(
+            "mingw-w64-ucrt-x86_64-ca-certificates",
+            "mingw-w64-ucrt-x86_64-gcc",
+            "mingw-w64-ucrt-x86_64-meson",
+            "mingw-w64-ucrt-x86_64-ninja",
+            "mingw-w64-ucrt-x86_64-nasm",
+            "mingw-w64-ucrt-x86_64-pkgconf",
+            "mingw-w64-ucrt-x86_64-python-certifi",
         ),
     )
 }
@@ -383,7 +500,7 @@ private fun FfmpegBuildContext.windowsArm64Target(): FfmpegBuildTarget {
             "--target-os=mingw32",
             "--cc=${msys2Dir.resolve("clangarm64/bin/clang.exe").absolutePath.toMsysPath()}",
             "--cxx=${msys2Dir.resolve("clangarm64/bin/clang++.exe").absolutePath.toMsysPath()}",
-        ) + opensslHttpTlsFlags + windowsD3d11vaFlags + dav1dFlags,
+        ) + opensslHttpTlsFlags + windowsD3d11vaFlags + dav1dFlags + windowsMediaFoundationFlags,
         env = mapOf("MSYSTEM" to "CLANGARM64"),
         shell = msys2Dir.resolve("usr/bin/bash.exe").absolutePath,
         libExtension = "dll",
@@ -401,6 +518,15 @@ private fun FfmpegBuildContext.windowsArm64Target(): FfmpegBuildTarget {
             "mingw-w64-clang-aarch64-clang",
             "mingw-w64-clang-aarch64-meson",
             "mingw-w64-clang-aarch64-ninja",
+        ),
+        libassMesonArgs = libassDirectWriteArgs,
+        libassMsys2Packages = listOf(
+            "mingw-w64-clang-aarch64-ca-certificates",
+            "mingw-w64-clang-aarch64-clang",
+            "mingw-w64-clang-aarch64-meson",
+            "mingw-w64-clang-aarch64-ninja",
+            "mingw-w64-clang-aarch64-pkgconf",
+            "mingw-w64-clang-aarch64-python-certifi",
         ),
     )
 }
@@ -439,7 +565,7 @@ internal fun FfmpegBuildContext.linuxX64Target(): FfmpegBuildTarget = FfmpegBuil
         "--enable-hwaccel=mpeg4_vaapi",
         "--enable-hwaccel=vc1_vaapi",
         "--enable-hwaccel=wmv3_vaapi",
-    ) + opensslHttpTlsFlags + linuxRuntimeSearchPathFlags + dav1dFlags,
+    ) + opensslHttpTlsFlags + linuxRuntimeSearchPathFlags + dav1dFlags + linuxHardwareEncoderFlags,
     libExtension = "so",
     toolchainProbes = listOf(
         listOf("cc", "--version"),
@@ -448,6 +574,7 @@ internal fun FfmpegBuildContext.linuxX64Target(): FfmpegBuildTarget = FfmpegBuil
     ),
     jniWrapperName = "libffmpegkitjni.so",
     dav1dEnabled = true,
+    libassMesonArgs = libassNoFontProviderArgs,
 )
 
 // ---------------------------------------------------------------------------------------
@@ -469,7 +596,7 @@ private fun macosTarget(name: String, arch: String): FfmpegBuildTarget = FfmpegB
         "--cxx=clang++",
         "--extra-cflags=-arch $arch -mmacosx-version-min=12.0",
         "--extra-ldflags=-arch $arch -mmacosx-version-min=12.0",
-    ) + secureTransportHttpTlsFlags + macosVideotoolboxFlags + dav1dFlags,
+    ) + secureTransportHttpTlsFlags + macosVideotoolboxFlags + videotoolboxEncoderFlags + dav1dFlags,
     libExtension = "dylib",
     toolchainProbes = listOf(
         listOf("clang", "--version"),
@@ -483,6 +610,12 @@ private fun macosTarget(name: String, arch: String): FfmpegBuildTarget = FfmpegB
     dav1dMesonArgs = listOf(
         "-Dc_args=-mmacosx-version-min=12.0",
         "-Dc_link_args=-mmacosx-version-min=12.0",
+    ),
+    libassMesonArgs = libassCoreTextArgs + listOf(
+        "-Dc_args=-mmacosx-version-min=12.0",
+        "-Dcpp_args=-mmacosx-version-min=12.0",
+        "-Dc_link_args=-mmacosx-version-min=12.0",
+        "-Dcpp_link_args=-mmacosx-version-min=12.0",
     ),
 )
 
@@ -522,7 +655,7 @@ private fun FfmpegBuildContext.iosTarget(
         "--cxx=xcrun --sdk $sdk clang++",
         "--extra-cflags=-arch arm64 $versionMinFlag",
         "--extra-ldflags=-arch arm64 $versionMinFlag",
-    ) + appleHostToolFlags + secureTransportHttpTlsFlags,
+    ) + appleHostToolFlags + secureTransportHttpTlsFlags + iosVideotoolboxFlags + videotoolboxEncoderFlags,
     shell = "bash",
     libExtension = "a",
     toolchainProbes = listOf(
@@ -532,6 +665,8 @@ private fun FfmpegBuildContext.iosTarget(
     jniWrapperName = null,
     rewriteAppleInstallNames = true,
     bundleFfmpegExecutable = false,
+    libassMesonArgs = libassCoreTextArgs,
+    libassCrossFile = iosMesonCrossFile(sdk, versionMinFlag),
 )
 
 private val FfmpegBuildContext.appleHostToolFlags: List<String>
@@ -590,9 +725,6 @@ internal fun FfmpegBuildContext.androidTarget(abi: AndroidAbi): FfmpegBuildTarge
         env = if (hostOs == Os.Windows) mapOf("MSYSTEM" to "UCRT64") else emptyMap(),
         toolchainProbes = listOf(clangProbe),
         configureFlags = listOf(
-            // Android keeps network disabled until a cross-compiled TLS backend
-            // is wired in for this target family.
-            "--disable-network",
             "--arch=${abi.arch}",
             "--target-os=android",
             "--enable-cross-compile",
@@ -606,8 +738,24 @@ internal fun FfmpegBuildContext.androidTarget(abi: AndroidAbi): FfmpegBuildTarge
             "--extra-cflags=-fPIC",
             "--enable-pic",
             "--enable-jni",
-        ) + abiSpecificFlags,
+        ) + abiSpecificFlags + androidPlainHttpFlags + androidMediacodecFlags,
         jniWrapperName = "libffmpegkitjni.so",
         jniWrapperUseJdkIncludes = false,
+        // The x86 ABIs build FFmpeg without assembly (no nasm in the NDK); libass follows.
+        libassMesonArgs = libassNoFontProviderArgs +
+            if (abi.abi == "x86" || abi.abi == "x86_64") listOf("-Dasm=disabled") else emptyList(),
+        libassCrossFile = androidMesonCrossFile(abi),
+        libassMsys2Packages = if (hostOs == Os.Windows) {
+            listOf(
+                "mingw-w64-ucrt-x86_64-ca-certificates",
+                "mingw-w64-ucrt-x86_64-gcc",
+                "mingw-w64-ucrt-x86_64-meson",
+                "mingw-w64-ucrt-x86_64-ninja",
+                "mingw-w64-ucrt-x86_64-pkgconf",
+                "mingw-w64-ucrt-x86_64-python-certifi",
+            )
+        } else {
+            emptyList()
+        },
     )
 }

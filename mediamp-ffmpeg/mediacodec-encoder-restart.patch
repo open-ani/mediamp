@@ -1,0 +1,71 @@
+diff --git a/libavcodec/mediacodecenc.c b/libavcodec/mediacodecenc.c
+index 507c48df..e04e2472 100644
+--- a/libavcodec/mediacodecenc.c
++++ b/libavcodec/mediacodecenc.c
+@@ -356,7 +356,9 @@ static void mediacodec_uninit_async_state(AVCodecContext *avctx)
+     s->async_mode = 0;
+ }
+ 
+-static int mediacodec_generate_extradata(AVCodecContext *avctx);
++static int mediacodec_generate_extradata(AVCodecContext *avctx,
++                                         const char *codec_mime,
++                                         FFAMediaFormat *format);
+ 
+ static void mediacodec_set_qp_range(AVCodecContext *avctx,
+                                     FFAMediaFormat *format)
+@@ -616,7 +618,7 @@ static av_cold int mediacodec_init(AVCodecContext *avctx)
+         goto bailout;
+     }
+ 
+-    ret = mediacodec_generate_extradata(avctx);
++    ret = mediacodec_generate_extradata(avctx, codec_mime, format);
+ 
+ bailout:
+     if (format)
+@@ -935,7 +937,9 @@ static int mediacodec_receive_dummy_pkt(AVCodecContext *avctx, AVPacket *pkt)
+     return ret;
+ }
+ 
+-static int mediacodec_generate_extradata(AVCodecContext *avctx)
++static int mediacodec_generate_extradata(AVCodecContext *avctx,
++                                         const char *codec_mime,
++                                         FFAMediaFormat *format)
+ {
+     MediaCodecEncContext *s = avctx->priv_data;
+     AVPacket *pkt = NULL;
+@@ -979,8 +983,34 @@ static int mediacodec_generate_extradata(AVCodecContext *avctx)
+ 
+ bailout:
+     if (s->eof_sent) {
++        int restart;
++
+         s->eof_sent = 0;
+-        ff_AMediaCodec_flush(s->codec);
++        /* Flushing does not bring every encoder back from the end of stream
++         * of the dummy frame: c2.android.avc.encoder keeps reporting it and
++         * encodes nothing more, and it does not survive being configured
++         * again either. Encode the real stream with a new codec. */
++        ff_AMediaCodec_stop(s->codec);
++        ff_AMediaCodec_delete(s->codec);
++        if (s->name)
++            s->codec = ff_AMediaCodec_createCodecByName(s->name, s->use_ndk_codec);
++        else
++            s->codec = ff_AMediaCodec_createEncoderByType(codec_mime, s->use_ndk_codec);
++        if (s->codec) {
++            restart = ff_AMediaCodec_configure(s->codec, format, s->window, NULL,
++                                               ff_AMediaCodec_getConfigureFlagEncode(s->codec));
++            if (!restart)
++                restart = ff_AMediaCodec_start(s->codec);
++        } else {
++            restart = AVERROR_EXTERNAL;
++        }
++        if (restart) {
++            av_log(avctx, AV_LOG_ERROR,
++                   "MediaCodec failed to start again after generating extradata, %s\n",
++                   av_err2str(restart));
++            if (ret >= 0)
++                ret = restart;
++        }
+     }
+     av_bsf_flush(s->bsf);
+     av_packet_free(&pkt);

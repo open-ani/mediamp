@@ -92,6 +92,21 @@ abstract class FfmpegConfigureTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val dav1dInstallDir: DirectoryProperty
 
+    /**
+     * libass install prefix (libass with FreeType, FriBidi and HarfBuzz, all static). Its
+     * `lib/pkgconfig` joins `PKG_CONFIG_PATH` for configure's `require_pkg_config libass`.
+     */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val libassInstallDir: DirectoryProperty
+
+    /**
+     * Cross-compiled targets: restrict pkg-config to the dependency prefixes above, so a
+     * package installed on the build machine can never satisfy a lookup for the target.
+     */
+    @get:Input
+    abstract val isolatePkgConfig: Property<Boolean>
+
     /** Tool location, not content input: versions are captured by the toolchain fingerprint. */
     @get:Internal
     abstract val msys2Dir: DirectoryProperty
@@ -154,15 +169,23 @@ abstract class FfmpegConfigureTask : DefaultTask() {
         val flagsStr = allFlags.joinToString(" ") { flag -> if (' ' in flag) "'$flag'" else flag }
 
         val configureEnv = envVars.get().toMutableMap()
-        dav1dInstallDir.orNull?.let { dav1dInstall ->
-            val pkgConfigDir = dav1dInstall.asFile.resolve("lib/pkgconfig")
+        val dependencyPkgConfigDirs = buildList {
+            dav1dInstallDir.orNull?.let { add("dav1d" to it.asFile) }
+            add("libass" to libassInstallDir.get().asFile)
+        }.map { (name, install) ->
+            val pkgConfigDir = install.resolve("lib/pkgconfig")
             require(pkgConfigDir.isDirectory) {
-                "dav1d pkg-config directory not found at ${pkgConfigDir.absolutePath}. " +
-                    "Run the matching dav1dBuild task first."
+                "$name pkg-config directory not found at ${pkgConfigDir.absolutePath}. " +
+                    "Run the matching ${name}Build task first."
             }
-            val pkgConfigPath = if (hostOs == "Windows") pkgConfigDir.absolutePath.toMsysPath() else pkgConfigDir.absolutePath
+            if (hostOs == "Windows") pkgConfigDir.absolutePath.toMsysPath() else pkgConfigDir.absolutePath
+        }
+        if (isolatePkgConfig.get()) {
+            configureEnv["PKG_CONFIG_LIBDIR"] = dependencyPkgConfigDirs.joinToString(":")
+            configureEnv["PKG_CONFIG_PATH"] = ""
+        } else {
             val existing = configureEnv["PKG_CONFIG_PATH"]?.takeIf { it.isNotBlank() }
-            configureEnv["PKG_CONFIG_PATH"] = listOfNotNull(pkgConfigPath, existing).joinToString(":")
+            configureEnv["PKG_CONFIG_PATH"] = (dependencyPkgConfigDirs + listOfNotNull(existing)).joinToString(":")
         }
 
         val configureCommand = "cd '$buildDirShellPath' && bash '$configurePath' $flagsStr"
@@ -220,6 +243,11 @@ abstract class FfmpegBuildTask : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val dav1dInstallDir: DirectoryProperty
+
+    /** libass install prefix, static-linked into libavfilter; a cache key input like dav1d. */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val libassInstallDir: DirectoryProperty
 
     @get:Input
     abstract val shell: Property<String>

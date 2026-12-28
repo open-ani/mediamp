@@ -55,13 +55,16 @@ internal fun missingFfmpegSourceTreeMessage(sourceDir: File): String = """
  */
 internal class FfmpegBuildContext(
     val project: Project,
-    val ffmpegPatch: File,
+    /** Applied to the FFmpeg sources in order; a later patch may build on an earlier one. */
+    val ffmpegPatches: List<File>,
 ) {
     val buildProperties: NativeBuildProperties = FFMPEG_NATIVE_BUILD_PROPERTIES
 
     val ffmpegSrcDir: File = project.projectDir.resolve("ffmpeg")
 
     val dav1dSrcDir: File = project.projectDir.resolve("dav1d")
+
+    val libassSrcDir: File = project.projectDir.resolve("libass")
 
     val appleFrameworkName: String = "MediampFFmpegKit"
     val commandWrapperSource: File = project.projectDir.resolve("src/appleMain/c/ffmpegkit_wrapper.c")

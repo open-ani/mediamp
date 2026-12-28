@@ -12,6 +12,8 @@
 #endif
 
 int ffmpegkit_execute(int argc, char **argv);
+void ffmpegkit_cancel(void);
+void ffmpegkit_clear_cancel(void);
 typedef void (*ffmpegkit_log_callback_fn)(int level, const char *message);
 void ffmpegkit_set_log_callback(ffmpegkit_log_callback_fn callback);
 
@@ -149,6 +151,34 @@ JNIEXPORT void JNICALL Java_org_openani_mediamp_ffmpeg_JvmFFmpegProcess_initiali
     (void)env;
     (void)app_context;
 #endif
+}
+
+JNIEXPORT void JNICALL Java_org_openani_mediamp_ffmpeg_JvmFFmpegProcess_cancelNative(
+    JNIEnv *env,
+    jclass clazz
+);
+
+JNIEXPORT void JNICALL Java_org_openani_mediamp_ffmpeg_JvmFFmpegProcess_clearCancelNative(
+    JNIEnv *env,
+    jclass clazz
+);
+
+JNIEXPORT void JNICALL Java_org_openani_mediamp_ffmpeg_JvmFFmpegProcess_cancelNative(
+    JNIEnv *env,
+    jclass clazz
+) {
+    (void)env;
+    (void)clazz;
+    ffmpegkit_cancel();
+}
+
+JNIEXPORT void JNICALL Java_org_openani_mediamp_ffmpeg_JvmFFmpegProcess_clearCancelNative(
+    JNIEnv *env,
+    jclass clazz
+) {
+    (void)env;
+    (void)clazz;
+    ffmpegkit_clear_cancel();
 }
 
 JNIEXPORT jint JNICALL Java_org_openani_mediamp_ffmpeg_JvmFFmpegProcess_executeNative(

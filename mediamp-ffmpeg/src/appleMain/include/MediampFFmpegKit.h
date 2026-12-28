@@ -16,6 +16,8 @@ extern "C" {
 typedef void (*ffmpegkit_log_callback_fn)(int level, const char *message);
 
 int ffmpegkit_execute(int argc, char **argv);
+void ffmpegkit_cancel(void);
+void ffmpegkit_clear_cancel(void);
 void ffmpegkit_set_log_callback(ffmpegkit_log_callback_fn callback);
 
 #if defined(__cplusplus)

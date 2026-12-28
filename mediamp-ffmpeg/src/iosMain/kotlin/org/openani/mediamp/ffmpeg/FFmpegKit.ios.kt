@@ -21,9 +21,9 @@ import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.StateFlow
+import org.openani.mediamp.ffmpeg.interop.ffmpegkit_cancel
+import org.openani.mediamp.ffmpeg.interop.ffmpegkit_clear_cancel
 import org.openani.mediamp.ffmpeg.interop.ffmpegkit_execute
 import org.openani.mediamp.ffmpeg.interop.ffmpegkit_set_log_callback
 import platform.Foundation.NSLock
@@ -36,32 +36,35 @@ import platform.Foundation.NSLock
  */
 public actual class FFmpegKit actual constructor() {
 
-    public actual suspend fun execute(args: List<String>): FFmpegResult =
-        withContext(Dispatchers.IO) {
-            executionMutex.withLock {
-                try {
-                    val exitCode = runInProcess(args)
-                    val debugSuffix = if (exitCode == 0) "" else buildFailureDebug(args, exitCode)
-                    if (debugSuffix.isNotEmpty()) {
-                        configuredLogHandler?.onLog(FFmpegLogMessage(16, debugSuffix))
-                    }
-                    FFmpegResult(exitCode = exitCode)
-                } catch (t: Throwable) {
-                    configuredLogHandler?.onLog(FFmpegLogMessage(16, buildExceptionDebug(t, args)))
-                    FFmpegResult(exitCode = 1)
+    public actual suspend fun execute(args: List<String>): FFmpegResult = execute(args, logHandler = null)
+
+    @OptIn(ExperimentalForeignApi::class)
+    public actual suspend fun execute(args: List<String>, logHandler: FFmpegLogHandler?): FFmpegResult =
+        queue.execute(Dispatchers.IO) {
+            val sink = FFmpegLogHandler { message ->
+                configuredLogHandler?.onLog(message)
+                logHandler?.onLog(message)
+            }
+            try {
+                val exitCode = runInProcess(args, sink)
+                val debugSuffix = if (exitCode == 0) "" else buildFailureDebug(args, exitCode)
+                if (debugSuffix.isNotEmpty()) {
+                    sink.onLog(FFmpegLogMessage(16, debugSuffix))
                 }
+                FFmpegResult(exitCode = exitCode)
+            } catch (t: Throwable) {
+                sink.onLog(FFmpegLogMessage(16, buildExceptionDebug(t, args)))
+                FFmpegResult(exitCode = 1)
             }
         }
 
     @OptIn(ExperimentalForeignApi::class)
-    private fun runInProcess(args: List<String>): Int = memScoped {
+    private fun runInProcess(args: List<String>, sink: FFmpegLogHandler): Int = memScoped {
         val commandArgs = buildList {
             add("ffmpeg")
             addAll(args)
         }
-        val collector = FFmpegLogLineCollector { message ->
-            configuredLogHandler?.onLog(message)
-        }
+        val collector = FFmpegLogLineCollector(sink::onLog)
         withActiveLogCollector(collector) {
             ffmpegkit_set_log_callback(nativeLogCallback)
             try {
@@ -148,7 +151,13 @@ public actual class FFmpegKit actual constructor() {
         }
 
         @OptIn(ExperimentalForeignApi::class)
-        private val executionMutex: Mutex = Mutex()
+        private val queue = FFmpegExecutionQueue(
+            requestCancel = { ffmpegkit_cancel() },
+            clearCancel = { ffmpegkit_clear_cancel() },
+        )
+
+        public actual val pendingExecutions: StateFlow<Int> get() = queue.pending
+
         private var configuredLogHandler: FFmpegLogHandler? = null
         private val logCollectorLock: NSLock = NSLock()
         private var activeLogCollector: FFmpegLogLineCollector? = null
