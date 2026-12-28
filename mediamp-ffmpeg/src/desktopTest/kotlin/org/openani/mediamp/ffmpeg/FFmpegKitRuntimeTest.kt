@@ -360,8 +360,24 @@ class FFmpegKitRuntimeTest {
         @Synchronized
         fun loadRuntime(dir: File) {
             if (loadedFrom == null) {
+                preloadLinuxLibraries(dir)
                 FFmpegKit.setRuntimeLibraryDirectory(dir.absolutePath, extractRuntimeLibrary = false)
                 loadedFrom = dir
+            }
+        }
+
+        /**
+         * The Linux build stores each FFmpeg library under its link name (`libavcodec.so`),
+         * while the libraries and the JNI wrapper ask for each other by soname
+         * (`libavcodec.so.62`) and carry no search path of their own: loading the wrapper from
+         * this directory finds none of them. Loading the libraries first, each after the ones
+         * it depends on, makes the directory usable, because the dynamic linker answers a
+         * request for a soname with a library it has already loaded.
+         */
+        private fun preloadLinuxLibraries(dir: File) {
+            if ("linux" !in System.getProperty("os.name").lowercase()) return
+            for (name in listOf("avutil", "swresample", "swscale", "avcodec", "avformat", "avfilter", "avdevice")) {
+                System.load(dir.resolve("lib$name.so").absolutePath)
             }
         }
 
