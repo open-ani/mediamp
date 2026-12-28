@@ -17,6 +17,7 @@ import org.openani.mediamp.features.FramePreview
 import org.openani.mediamp.features.PreviewFrame
 import org.openani.mediamp.io.SeekableInput
 import org.openani.mediamp.mpv.internal.AsyncClosingFramePreview
+import org.openani.mediamp.mpv.utils.MpvTestMedia
 import org.openani.mediamp.source.MediaData
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.SeekableInputMediaData
@@ -438,7 +439,7 @@ class MpvFramePreviewTest {
             "/usr/bin/ffmpeg",
             "ffmpeg",
             "ffmpeg.exe",
-        ).firstOrNull { runCatching { ProcessBuilder(it, "-version").start().waitFor() }.getOrNull() == 0 }
+        ).firstOrNull { MpvTestMedia.runQuietly(listOf(it, "-version"), timeoutSeconds = 30) }
 }
 
 /**

@@ -8,6 +8,7 @@
 
 package org.openani.mediamp.ffmpeg
 
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.nio.file.Files
 import org.openani.mediamp.nativeloader.NativeClasspathRuntime
@@ -33,6 +34,8 @@ public actual class FFmpegKit actual constructor() {
 
         @Volatile
         private var defaultRuntimeDirectory: File? = null
+
+        public actual val pendingExecutions: StateFlow<Int> get() = JvmFFmpegProcess.pendingExecutions
 
         public actual fun setLogHandler(handler: FFmpegLogHandler?) {
             JvmFFmpegProcess.setLogHandler(handler)
@@ -67,7 +70,8 @@ public actual class FFmpegKit actual constructor() {
             }
     }
 
-    public actual suspend fun execute(args: List<String>): FFmpegResult {
-        return JvmFFmpegProcess.execute(args)
-    }
+    public actual suspend fun execute(args: List<String>): FFmpegResult = execute(args, logHandler = null)
+
+    public actual suspend fun execute(args: List<String>, logHandler: FFmpegLogHandler?): FFmpegResult =
+        JvmFFmpegProcess.execute(args, logHandler)
 }

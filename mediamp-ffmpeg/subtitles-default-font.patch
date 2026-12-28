@@ -1,0 +1,38 @@
+diff --git a/libavfilter/vf_subtitles.c b/libavfilter/vf_subtitles.c
+index cf23b782..3e169af1 100644
+--- a/libavfilter/vf_subtitles.c
++++ b/libavfilter/vf_subtitles.c
+@@ -54,6 +54,7 @@ typedef struct AssContext {
+     ASS_Track    *track;
+     char *filename;
+     char *fontsdir;
++    char *default_font;
+     char *charenc;
+     char *force_style;
+     int stream_index;
+@@ -74,6 +75,7 @@ typedef struct AssContext {
+     {"f",              "set the filename of file to read",                         OFFSET(filename),   AV_OPT_TYPE_STRING,     {.str = NULL},  0, 0, FLAGS }, \
+     {"original_size",  "set the size of the original video (used to scale fonts)", OFFSET(original_w), AV_OPT_TYPE_IMAGE_SIZE, {.str = NULL},  0, 0, FLAGS }, \
+     {"fontsdir",       "set the directory containing the fonts to read",           OFFSET(fontsdir),   AV_OPT_TYPE_STRING,     {.str = NULL},  0, 0, FLAGS }, \
++    {"default_font",   "set the font file used when a font family cannot be resolved", OFFSET(default_font), AV_OPT_TYPE_STRING, {.str = NULL},  0, 0, FLAGS }, \
+     {"alpha",          "enable processing of alpha channel",                       OFFSET(alpha),      AV_OPT_TYPE_BOOL,       {.i64 = 0   },         0,        1, FLAGS }, \
+ 
+ /* libass supports a log level ranging from 0 to 7 */
+@@ -280,7 +282,7 @@ static av_cold int init_ass(AVFilterContext *ctx)
+         return ret;
+ 
+     /* Initialize fonts */
+-    ass_set_fonts(ass->renderer, NULL, NULL, 1, NULL, 1);
++    ass_set_fonts(ass->renderer, ass->default_font, NULL, 1, NULL, 1);
+ 
+     ass->track = ass_read_file(ass->library, ass->filename, NULL);
+     if (!ass->track) {
+@@ -433,7 +435,7 @@ static av_cold int init_subtitles(AVFilterContext *ctx)
+     }
+ 
+     /* Initialize fonts */
+-    ass_set_fonts(ass->renderer, NULL, NULL, 1, NULL, 1);
++    ass_set_fonts(ass->renderer, ass->default_font, NULL, 1, NULL, 1);
+ 
+     /* Open decoder */
+     dec = avcodec_find_decoder(st->codecpar->codec_id);

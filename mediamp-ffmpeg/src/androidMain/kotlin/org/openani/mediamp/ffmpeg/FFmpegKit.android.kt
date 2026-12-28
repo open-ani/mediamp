@@ -9,6 +9,7 @@
 package org.openani.mediamp.ffmpeg
 
 import android.content.Context
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import org.openani.mediamp.nativeloader.NativeClasspathRuntime
 import org.openani.mediamp.nativeloader.NativeRuntimeLoader
@@ -23,11 +24,15 @@ import kotlin.error
  */
 public actual class FFmpegKit actual constructor() {
 
-    public actual suspend fun execute(args: List<String>): FFmpegResult {
-        val ctx = resolveRuntimeContext()
-        JvmFFmpegProcess.initializeAndroidContext(ctx)
+    public actual suspend fun execute(args: List<String>): FFmpegResult = execute(args, logHandler = null)
 
-        return JvmFFmpegProcess.execute(args)
+    public actual suspend fun execute(args: List<String>, logHandler: FFmpegLogHandler?): FFmpegResult {
+        val ctx = resolveRuntimeContext()
+        // The context is handed to FFmpeg when it is this call's turn, not while another
+        // command may still be using the previous reference.
+        return JvmFFmpegProcess.execute(args, logHandler) {
+            JvmFFmpegProcess.initializeAndroidContext(ctx)
+        }
     }
 
     public actual companion object {
@@ -41,6 +46,8 @@ public actual class FFmpegKit actual constructor() {
 
         @Volatile
         private var appContext: Context? = null
+
+        public actual val pendingExecutions: StateFlow<Int> get() = JvmFFmpegProcess.pendingExecutions
 
         public actual fun setLogHandler(handler: FFmpegLogHandler?) {
             JvmFFmpegProcess.setLogHandler(handler)

@@ -1,0 +1,102 @@
+diff --git a/fftools/ffmpeg.c b/fftools/ffmpeg.c
+index 0fe418ee..04113048 100644
+--- a/fftools/ffmpeg.c
++++ b/fftools/ffmpeg.c
+@@ -148,6 +148,36 @@ static int64_t print_report_last_time = -1;
+ static int print_report_first_report = 1;
+ static int64_t keyboard_last_time = 0;
+ 
++/* mediamp: main() is called in-process by an embedding wrapper. */
++int ffmpeg_embedded = 0;
++static atomic_int embedded_cancel_requested = 0;
++
++static void apply_embedded_cancel(void)
++{
++    if (atomic_load(&embedded_cancel_requested)) {
++        received_sigterm = SIGTERM;
++        /* More than transcode_init_done can ever be, so that
++         * decode_interrupt_cb() also aborts blocking I/O after init. */
++        received_nb_signals = 2;
++    }
++}
++
++/**
++ * Ask the running (or the next) main() to stop as soon as possible. May be
++ * called from any thread. The request stays in effect, across the global
++ * reset at the start of main(), until ffmpeg_clear_cancel() is called.
++ */
++void ffmpeg_request_cancel(void)
++{
++    atomic_store(&embedded_cancel_requested, 1);
++    apply_embedded_cancel();
++}
++
++void ffmpeg_clear_cancel(void)
++{
++    atomic_store(&embedded_cancel_requested, 0);
++}
++
+ static void
+ sigterm_handler(int sig)
+ {
+@@ -219,6 +249,10 @@ void term_init(void)
+     action.sa_flags = SA_RESTART;
+ #endif
+ 
++    /* mediamp: the host process's stdin and terminal are not ours to use. */
++    if (ffmpeg_embedded)
++        stdin_interaction = 0;
++
+ #if HAVE_TERMIOS_H
+     if (stdin_interaction) {
+         struct termios tty;
+@@ -241,16 +275,21 @@ void term_init(void)
+     }
+ #endif
+ 
+-    SIGNAL(SIGINT , sigterm_handler); /* Interrupt (ANSI).    */
+-    SIGNAL(SIGTERM, sigterm_handler); /* Termination (ANSI).  */
++    /* mediamp: an embedding process keeps its own handlers; it stops a run
++     * with ffmpeg_request_cancel() instead. */
++    if (!ffmpeg_embedded) {
++        SIGNAL(SIGINT , sigterm_handler); /* Interrupt (ANSI).    */
++        SIGNAL(SIGTERM, sigterm_handler); /* Termination (ANSI).  */
+ #ifdef SIGXCPU
+-    SIGNAL(SIGXCPU, sigterm_handler);
++        SIGNAL(SIGXCPU, sigterm_handler);
+ #endif
++    }
+ #ifdef SIGPIPE
+     signal(SIGPIPE, SIG_IGN); /* Broken pipe (POSIX). */
+ #endif
+ #if HAVE_SETCONSOLECTRLHANDLER
+-    SetConsoleCtrlHandler((PHANDLER_ROUTINE) CtrlHandler, TRUE);
++    if (!ffmpeg_embedded)
++        SetConsoleCtrlHandler((PHANDLER_ROUTINE) CtrlHandler, TRUE);
+ #endif
+ }
+ 
+@@ -408,6 +447,7 @@ static void ffmpeg_reset_globals(void)
+     received_nb_signals = 0;
+     atomic_store(&transcode_init_done, 0);
+     ffmpeg_exited = 0;
++    apply_embedded_cancel();
+     copy_ts_first_pts = AV_NOPTS_VALUE;
+ 
+     vstats_file = NULL;
+diff --git a/fftools/ffmpeg.h b/fftools/ffmpeg.h
+index 5325e203..b51270a5 100644
+--- a/fftools/ffmpeg.h
++++ b/fftools/ffmpeg.h
+@@ -760,6 +760,11 @@ extern FILE *vstats_file;
+ 
+ void reset_ffmpeg_options(void);
+ 
++/* mediamp: in-process embedding, see ffmpeg.c */
++extern int ffmpeg_embedded;
++void ffmpeg_request_cancel(void);
++void ffmpeg_clear_cancel(void);
++
+ void term_init(void);
+ void term_exit(void);
+ 

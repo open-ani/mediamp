@@ -428,8 +428,8 @@ the Apache-2.0 JNI wrapper plus the bundled libraries listed here.
 | `mediamp-mpv-runtime-windows-x64`, `-windows-arm64`, `-macos-x64`, `-macos-arm64` | libmpv built with `-Dgpl=false`   | Apache-2.0 + LGPL-2.1-or-later |
 | `mediamp-mpv-runtime-linux-x64`                                      | libmpv built **with** GPL-only X11 code      | **GPL-3.0**                    |
 | `mediamp-mpv-runtime` (aggregator, depends on every mpv runtime above including Linux) | no files of its own        | **GPL-3.0**                    |
-| `mediamp-ffmpeg-runtime-<os>-<arch>`, `mediamp-ffmpeg-runtime` (aggregator) | FFmpeg built without `--enable-gpl`   | Apache-2.0 + LGPL-2.1-or-later |
-| `mediamp-ffmpeg-runtime-ios-xcframework`                             | FFmpeg built without `--enable-gpl`          | Apache-2.0 + LGPL-2.1-or-later |
+| `mediamp-ffmpeg-runtime-<os>-<arch>`, `mediamp-ffmpeg-runtime` (aggregator) | FFmpeg built without `--enable-gpl`, with dav1d, libass, FreeType, FriBidi and HarfBuzz linked in | Apache-2.0 + LGPL-2.1-or-later |
+| `mediamp-ffmpeg-runtime-ios-xcframework`                             | FFmpeg built without `--enable-gpl`, with libass, FreeType, FriBidi and HarfBuzz linked in | Apache-2.0 + LGPL-2.1-or-later |
 
 What this means for a closed-source application:
 
@@ -443,5 +443,10 @@ What this means for a closed-source application:
   the per-platform `mediamp-mpv-runtime-<os>-<arch>` artifacts instead of the aggregator and
   are unaffected. Making the Linux runtime LGPL (via mpv's `vaapi-drm` path) is planned.
 
+The libraries linked into FFmpeg are permissively licensed (dav1d: BSD-2-Clause, libass: ISC,
+FreeType: FreeType License, HarfBuzz: MIT) or LGPL-2.1-or-later (FriBidi), so they do not change
+the license of the FFmpeg runtimes.
+
 The corresponding sources for all bundled libraries are the git submodules under
-`mediamp-mpv/mpv` and `mediamp-ffmpeg/`, built by the Gradle scripts in `buildSrc`.
+`mediamp-mpv/mpv` and `mediamp-ffmpeg/`, built by the Gradle scripts in `buildSrc`. FreeType,
+FriBidi and HarfBuzz are the release tarballs pinned in `buildSrc/src/main/kotlin/ffmpeg/LibassTasks.kt`.

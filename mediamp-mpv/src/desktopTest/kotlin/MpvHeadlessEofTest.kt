@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import org.openani.mediamp.InternalMediampApi
 import org.openani.mediamp.MediaStatus
 import org.openani.mediamp.PlaybackEvent
+import org.openani.mediamp.mpv.utils.MpvTestMedia
 import org.openani.mediamp.playUri
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -81,7 +82,7 @@ class MpvHeadlessEofTest {
             "ffmpeg",
             "ffmpeg.exe",
         )
-            .firstOrNull { runCatching { ProcessBuilder(it, "-version").start().waitFor() }.getOrNull() == 0 }
+            .firstOrNull { MpvTestMedia.runQuietly(listOf(it, "-version"), timeoutSeconds = 30) }
 
     /**
      * Short clip with both a video and an audio track: whichever track the headless

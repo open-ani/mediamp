@@ -78,10 +78,32 @@ FFmpegKit.setLogHandler { message ->
 }
 ```
 
+A command can also be given a log handler of its own. It receives that command's lines only; the process-wide handler still receives them as well:
+
+```kotlin
+val result = kit.execute(listOf("-hide_banner", "-i", "input.mkv")) { message ->
+    println(message.line)
+}
+```
+
 `FFmpegResult` contains:
 
 - `exitCode`
 - `isSuccess`
+
+### One command at a time
+
+FFmpeg's command-line tool keeps its state in process globals, so a process can run only one command at a time. `execute` calls made while a command is running wait for their turn and are served in the order they were made.
+
+`FFmpegKit.pendingExecutions` is the number of calls that are waiting. A caller that keeps one command running for a long time, such as a live transcode, should watch it and cancel its own call when the value becomes positive: otherwise a short job elsewhere in the application (remuxing a finished download, say) waits for as long as the transcode runs.
+
+### Cancellation
+
+Cancelling the coroutine that called `execute` stops the command. FFmpeg is asked to return as soon as possible, also when it is blocked reading from the network or still opening its input, and `execute` throws `CancellationException` only after FFmpeg has actually returned. The next command therefore never overlaps with a cancelled one.
+
+A cancelled command does not finish its output: the last segment or the container trailer may be missing, so treat what it was writing when it stopped as incomplete. A call cancelled while still waiting for its turn never starts FFmpeg.
+
+While running inside the application's process, FFmpeg leaves the process's signal handlers and standard input alone; cancellation is the only way to stop it.
 
 ## Android usage
 
@@ -163,6 +185,43 @@ Repository-local behavior:
 - `FFmpegKit.initialize(path)` is kept for source compatibility on iOS, but it is now a no-op.
 
 The old Apple runtime JAR model and loose `.dylib` embedding flow are no longer used by this module.
+
+## Transcoding
+
+Besides remuxing, the bundled FFmpeg can decode a video, draw subtitles into the picture and encode the result as H.264 in HLS segments. The pieces are the same on every platform except for the encoder.
+
+### Subtitles
+
+The `subtitles` filter renders ASS and SRT with libass, which is linked statically into `libavfilter` together with FreeType, FriBidi and HarfBuzz.
+
+Fonts are looked up by the family names in the script through Core Text on macOS and iOS and through DirectWrite on Windows. Linux and Android builds have no system font lookup. There, and as a last resort everywhere, the filter's `default_font` option names a font file to use for every family that cannot be resolved:
+
+```
+-vf "subtitles=filename=/path/to/script.ass:default_font=/system/fonts/NotoSansCJK-Regular.ttc"
+```
+
+Without it, no text is drawn on Linux and Android. Of a font collection (`.ttc`), the first face is used. The option is an addition of this build (`subtitles-default-font.patch`), not part of upstream FFmpeg.
+
+### H.264 encoders
+
+The runtime carries no encoder library of its own; it uses the one each system provides. This keeps the runtime LGPL.
+
+| Platform | Encoder | Notes |
+|----------|---------|-------|
+| macOS, iOS | `h264_videotoolbox` | Add `-allow_sw 1` to fall back to the software encoder where there is no hardware one (virtual machines, the simulator). |
+| Android | `h264_mediacodec` | Give it `-pix_fmt nv12`; not every device accepts `yuv420p`. It cannot place a key frame on request: `-force_key_frames` has no effect, and key frames follow `-g`, rounded to whole seconds of the output frame rate. |
+| Windows | `h264_mf` | Media Foundation. Missing on N editions and on Windows Server without the Media Foundation feature. |
+| Linux | `h264_vaapi`, `h264_nvenc` | VAAPI needs `-vaapi_device <render node>` and `format=nv12,hwupload` at the end of the filter chain. NVENC needs `-forced-idr 1` for `-force_key_frames` to produce frames a segment can start with. There is no software encoder. |
+
+Whether an encoder can actually be used is a property of the machine (a GPU and its driver, an optional system component), so try it with a short command before relying on it.
+
+FFmpeg's default distance between key frames is 12 frames for all of these encoders. Set `-g` to the segment length in frames, and on every platform but Android pin the key frames to the segment boundaries with `-force_key_frames`.
+
+### Other pieces
+
+- Muxers: `hls` (MPEG-TS segments) and `null`.
+- Hardware decoding: `-hwaccel videotoolbox` on macOS and iOS (on iOS for H.264 and HEVC only), and the `h264_mediacodec`, `hevc_mediacodec`, `vp9_mediacodec` and `av1_mediacodec` decoders on Android.
+- Android can read plain `http://` URLs, which is enough for a stream served on the loopback interface. `https://` is not available there.
 
 ## Recommended dependency patterns
 
