@@ -88,6 +88,12 @@ internal data class FfmpegBuildTarget(
     val libassCrossFile: String? = null,
     /** MSYS2 packages the libass meson build needs (Windows hosts). */
     val libassMsys2Packages: List<String> = emptyList(),
+    /**
+     * System libraries the libass dependencies link that must be loaded weakly, because the
+     * deployment target predates them. [LibassBuildTask] rewrites their `-l<name>` in the
+     * installed pkg-config files, which is where FFmpeg takes the libraries it links from.
+     */
+    val libassWeakLinkedLibraries: List<String> = emptyList(),
 )
 
 // ---------------------------------------------------------------------------------------
@@ -414,10 +420,15 @@ private val androidPlainHttpFlags: List<String> = listOf(
 // On Apple systems FreeType is also built with HVF, the outline format of the system's
 // Chinese font since macOS 15.4 / iOS 18.4 (PingFang); without it FreeType cannot open that
 // font at all, and iOS has no other font covering Simplified Chinese. HVF glyphs are
-// rasterized by the system's libhvf. FreeType checks for it at runtime and the linker
-// weak-loads it, so the deployment target stays where it is.
+// rasterized by the system's libhvf, which only exists from those versions on. FreeType
+// checks for it at runtime, so it must be loaded weakly: FreeType's pkg-config file asks for
+// a plain `-lhvf`, and FFmpeg passes it to every library depending on libavfilter. A library
+// that uses no libhvf symbol, such as libavdevice, then loads it strongly and fails to load
+// on older systems. [appleWeakLinkedLibraries] turns that into `-Wl,-weak-lhvf`, and
+// [nativebuild.VerifyMacosWeakSystemLibrariesTask] checks the macOS runtimes.
 private val libassCoreTextArgs: List<String> =
     listOf("-Dcoretext=enabled", "-Ddirectwrite=disabled", "-Dfreetype2:hvf=enabled")
+private val appleWeakLinkedLibraries: List<String> = listOf("hvf")
 private val libassDirectWriteArgs: List<String> =
     listOf("-Dcoretext=disabled", "-Ddirectwrite=enabled", "-Dfreetype2:hvf=disabled")
 private val libassNoFontProviderArgs: List<String> =
@@ -617,6 +628,7 @@ private fun macosTarget(name: String, arch: String): FfmpegBuildTarget = FfmpegB
         "-Dc_link_args=-mmacosx-version-min=12.0",
         "-Dcpp_link_args=-mmacosx-version-min=12.0",
     ),
+    libassWeakLinkedLibraries = appleWeakLinkedLibraries,
 )
 
 // ---------------------------------------------------------------------------------------
@@ -667,6 +679,7 @@ private fun FfmpegBuildContext.iosTarget(
     bundleFfmpegExecutable = false,
     libassMesonArgs = libassCoreTextArgs,
     libassCrossFile = iosMesonCrossFile(sdk, versionMinFlag),
+    libassWeakLinkedLibraries = appleWeakLinkedLibraries,
 )
 
 private val FfmpegBuildContext.appleHostToolFlags: List<String>

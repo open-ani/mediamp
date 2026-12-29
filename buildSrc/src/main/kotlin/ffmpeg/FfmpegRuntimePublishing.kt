@@ -6,7 +6,9 @@ import com.vanniktech.maven.publish.SourcesJar
 import PomLicenses
 import configurePom
 import nativebuild.DesktopRuntimeTarget
+import nativebuild.MACOS_WEAK_ONLY_SYSTEM_LIBRARIES
 import nativebuild.PublishedArtifact
+import nativebuild.VerifyMacosWeakSystemLibrariesTask
 import nativebuild.addCompilePomDependency
 import nativebuild.artifactSuffix
 import nativebuild.createDependencyOnlyDesktopRuntimeElements
@@ -72,7 +74,22 @@ internal fun registerDesktopRuntimeJarTasks(
                     }
                 }
             }
-            runtimeJarTasks[target] = PublishedArtifact(jarTask.flatMap { it.archiveFile }, jarTask)
+            val builtBy = if (target.os == "macos") {
+                val verificationTask = context.project.tasks.register<VerifyMacosWeakSystemLibrariesTask>(
+                    "verifyFfmpegRuntimeWeakSystemLibraries${target.publicationSuffix()}",
+                ) {
+                    group = "verification"
+                    description = "Verify that the ${target.artifactSuffix()} runtime loads newer system libraries weakly"
+                    runtimeJar.set(jarTask.flatMap { it.archiveFile })
+                    weakOnlyLibraries.set(MACOS_WEAK_ONLY_SYSTEM_LIBRARIES)
+                    dependsOn(jarTask)
+                }
+                jarTask.configure { finalizedBy(verificationTask) }
+                verificationTask
+            } else {
+                jarTask
+            }
+            runtimeJarTasks[target] = PublishedArtifact(jarTask.flatMap { it.archiveFile }, builtBy)
             return@forEach
         }
 

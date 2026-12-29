@@ -153,6 +153,7 @@ private fun registerFfmpegTasks(
         sourceDir.set(context.libassSrcDir)
         wrapFiles.set(libassDependencyWraps)
         mesonArgs.set(libassCommonMesonArgs + target.libassMesonArgs)
+        weakLinkedLibraries.set(target.libassWeakLinkedLibraries)
         target.libassCrossFile?.let { crossFileContent.set(it) }
         shell.set(target.shell)
         envVars.set(target.env)
