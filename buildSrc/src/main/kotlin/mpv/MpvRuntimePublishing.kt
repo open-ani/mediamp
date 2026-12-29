@@ -2,9 +2,11 @@ package mpv
 
 import PomLicenses
 import nativebuild.DesktopRuntimeTarget
+import nativebuild.MACOS_WEAK_ONLY_SYSTEM_LIBRARIES
 import nativebuild.MINIMUM_LINUX_GLIBC_VERSION
 import nativebuild.PublishedArtifact
 import nativebuild.VerifyLinuxGlibcBaselineTask
+import nativebuild.VerifyMacosWeakSystemLibrariesTask
 import nativebuild.addCompilePomDependency
 import nativebuild.artifactSuffix
 import nativebuild.createDependencyOnlyJvmRuntimeElements
@@ -86,20 +88,36 @@ internal fun registerDesktopRuntimeJarTasks(
                     from(manifestFile)
                 }
             }
-            val builtBy = if (target.os == "linux") {
-                val verificationTask = context.project.tasks.register<VerifyLinuxGlibcBaselineTask>(
-                    "verifyMpvRuntimeGlibc${target.publicationSuffix()}",
-                ) {
-                    group = "verification"
-                    description = "Verify the ${target.artifactSuffix()} runtime against the declared glibc baseline"
-                    runtimeJar.set(jarTask.flatMap { it.archiveFile })
-                    minimumVersion.set(MINIMUM_LINUX_GLIBC_VERSION)
-                    dependsOn(jarTask)
+            val builtBy = when (target.os) {
+                "linux" -> {
+                    val verificationTask = context.project.tasks.register<VerifyLinuxGlibcBaselineTask>(
+                        "verifyMpvRuntimeGlibc${target.publicationSuffix()}",
+                    ) {
+                        group = "verification"
+                        description = "Verify the ${target.artifactSuffix()} runtime against the declared glibc baseline"
+                        runtimeJar.set(jarTask.flatMap { it.archiveFile })
+                        minimumVersion.set(MINIMUM_LINUX_GLIBC_VERSION)
+                        dependsOn(jarTask)
+                    }
+                    jarTask.configure { finalizedBy(verificationTask) }
+                    verificationTask
                 }
-                jarTask.configure { finalizedBy(verificationTask) }
-                verificationTask
-            } else {
-                jarTask
+
+                "macos" -> {
+                    val verificationTask = context.project.tasks.register<VerifyMacosWeakSystemLibrariesTask>(
+                        "verifyMpvRuntimeWeakSystemLibraries${target.publicationSuffix()}",
+                    ) {
+                        group = "verification"
+                        description = "Verify that the ${target.artifactSuffix()} runtime loads newer system libraries weakly"
+                        runtimeJar.set(jarTask.flatMap { it.archiveFile })
+                        weakOnlyLibraries.set(MACOS_WEAK_ONLY_SYSTEM_LIBRARIES)
+                        dependsOn(jarTask)
+                    }
+                    jarTask.configure { finalizedBy(verificationTask) }
+                    verificationTask
+                }
+
+                else -> jarTask
             }
             runtimeJarTasks[target] = PublishedArtifact(jarTask.flatMap { it.archiveFile }, builtBy)
             return@forEach

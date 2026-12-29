@@ -159,6 +159,14 @@ abstract class LibassBuildTask : DefaultTask() {
     abstract val mesonArgs: ListProperty<String>
 
     /**
+     * Libraries to link weakly wherever the installed pkg-config files pass them on:
+     * `-l<name>` becomes `-Wl,-weak-l<name>`. FreeType links the system's libhvf with a plain
+     * `-lhvf`; see [FfmpegBuildTarget.libassWeakLinkedLibraries].
+     */
+    @get:Input
+    abstract val weakLinkedLibraries: ListProperty<String>
+
+    /**
      * Meson cross file for cross-compiled targets, absent for native builds. It names
      * machine-level tool locations (NDK, Xcode), which is as acceptable in the cache key
      * as it is in FFmpeg's configure flags.
@@ -311,10 +319,34 @@ abstract class LibassBuildTask : DefaultTask() {
             "libass install did not produce lib/pkgconfig/libass.pc under ${install.absolutePath}"
         }
         makePkgConfigRelocatable(install, logger)
+        weakLinkPkgConfigLibraries(install.resolve("lib/pkgconfig"), weakLinkedLibraries.get())
         buildStamp.get().asFile.writeText(System.currentTimeMillis().toString())
         logger.lifecycle("libass installed to: ${install.absolutePath}")
     }
 }
+
+/**
+ * Rewrites every `-l<name>` of [libraries] in the `.pc` files of [pkgConfigDir] to
+ * `-Wl,-weak-l<name>`, so whatever links through these files loads the library weakly.
+ */
+internal fun weakLinkPkgConfigLibraries(pkgConfigDir: File, libraries: List<String>) {
+    if (libraries.isEmpty() || !pkgConfigDir.isDirectory) return
+    pkgConfigDir.listFiles()
+        ?.filter { it.isFile && it.extension == "pc" }
+        .orEmpty()
+        .forEach { pcFile ->
+            val original = pcFile.readText()
+            val rewritten = weakLinkLibrariesInPkgConfig(original, libraries)
+            if (rewritten != original) pcFile.writeText(rewritten)
+        }
+}
+
+/** Replaces each whole `-l<name>` token of [libraries] in [content] with `-Wl,-weak-l<name>`. */
+internal fun weakLinkLibrariesInPkgConfig(content: String, libraries: List<String>): String =
+    libraries.fold(content) { text, library ->
+        Regex("""(?<=^|\s)-l${Regex.escape(library)}(?=\s|$)""", RegexOption.MULTILINE)
+            .replace(text, "-Wl,-weak-l$library")
+    }
 
 // ---------------------------------------------------------------------------------------
 // Meson cross files
