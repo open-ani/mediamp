@@ -10,6 +10,7 @@ package org.openani.mediamp.mpv.internal
 
 import org.openani.mediamp.mpv.MPVLog
 import org.openani.mediamp.mpv.utils.OpenGLRenderEnvironment
+import org.openani.mediamp.mpv.utils.OpenGLRenderSnapshot
 import org.openani.mediamp.mpv.utils.SkiaOpenGLInterop
 import org.openani.mediamp.mpv.utils.SkiaRenderDeviceInterop
 
@@ -98,31 +99,52 @@ internal class OpenGLRenderContextLifecycle(
  * identity changed.
  */
 internal class OpenGLSurfaceDrawResolver(
-    private val interop: SkiaOpenGLInterop,
-    private val lifecycle: OpenGLRenderContextLifecycle,
-    private val host: MpvRenderContextHost,
+    private val renderSnapshot: () -> OpenGLRenderSnapshot,
+    private val currentRenderEnvironment: () -> OpenGLRenderEnvironment?,
+    private val attachRenderEnvironment: (OpenGLRenderEnvironment) -> Boolean,
+    private val handlePtr: () -> Long,
 ) : MpvSurfaceDrawResolver {
+    constructor(
+        interop: SkiaOpenGLInterop,
+        lifecycle: OpenGLRenderContextLifecycle,
+        host: MpvRenderContextHost,
+    ) : this(
+        renderSnapshot = interop::renderSnapshot,
+        currentRenderEnvironment = lifecycle::currentRenderEnvironment,
+        attachRenderEnvironment = lifecycle::attachRenderEnvironment,
+        handlePtr = { host.handle.ptr },
+    )
+
+    // Deduplicates per-frame error logs while the GLX context stays unavailable (e.g.
+    // Skiko's software renderer); cleared once a draw pass succeeds so later failures
+    // surface again.
+    private val loggedStates = mutableSetOf<String>()
+
     override val rendererName: String get() = OpenGLSurfaceRingBackend.rendererName
 
     override fun resolveDrawPass(renderContextReady: Boolean): MpvSurfaceDrawPass? {
-        val snapshot = runCatching { interop.renderSnapshot() }
-            .onFailure {
-                MPVLog.error(host.handle.ptr, "Linux GLX render context unavailable; video stays black", it)
-            }
+        val snapshot = runCatching(renderSnapshot)
+            .onFailure { logOnce("snapshot", it) }
             .getOrNull() ?: return null
         val environment = snapshot.environment
         val attached = if (renderContextReady &&
-            lifecycle.currentRenderEnvironment()?.identity == environment.identity
+            currentRenderEnvironment()?.identity == environment.identity
         ) {
             true
         } else {
-            runCatching { lifecycle.attachRenderEnvironment(environment) }
-                .onFailure {
-                    MPVLog.error(host.handle.ptr, "Linux GLX render context unavailable; video stays black", it)
-                }
+            runCatching { attachRenderEnvironment(environment) }
+                .onFailure { logOnce("attach", it) }
                 .getOrDefault(false)
         }
         if (!attached) return null
+        loggedStates.clear()
         return MpvSurfaceDrawPass(snapshot.directContext) { environment.shareContext }
+    }
+
+    private fun logOnce(stage: String, throwable: Throwable) {
+        val causes = generateSequence(throwable) { it.cause }.joinToString()
+        if (loggedStates.add("$stage: $causes")) {
+            MPVLog.error(handlePtr(), "Linux GLX render context unavailable; video stays black", throwable)
+        }
     }
 }
