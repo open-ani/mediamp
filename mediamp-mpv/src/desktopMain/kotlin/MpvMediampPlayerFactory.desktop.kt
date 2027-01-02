@@ -23,6 +23,26 @@ class MpvMediampPlayerFactory : MediampPlayerFactory<MpvMediampPlayer> {
         parentCoroutineContext: CoroutineContext,
         configureOptions: ((MPVHandle) -> Unit)?,
     ): MpvMediampPlayer {
-        return MpvMediampPlayer(context, parentCoroutineContext, configureOptions = configureOptions)
+        return create(context, parentCoroutineContext, configureOptions, configurePreviewOptions = null)
+    }
+
+    /**
+     * Creates a new [MpvMediampPlayer].
+     *
+     * @param configureOptions optional hook to customize the player's mpv options.
+     * @param configurePreviewOptions optional hook to customize the separate mpv instance that
+     *   decodes frame previews; [configureOptions] does not reach it. See [MpvMediampPlayer].
+     */
+    fun create(
+        context: Any,
+        parentCoroutineContext: CoroutineContext,
+        configureOptions: ((MPVHandle) -> Unit)?,
+        configurePreviewOptions: ((preview: MPVHandle, player: MPVHandle) -> Unit)?,
+    ): MpvMediampPlayer {
+        return MpvMediampPlayer(
+            context, parentCoroutineContext,
+            configurePreviewOptions = configurePreviewOptions,
+            configureOptions = configureOptions,
+        )
     }
 }

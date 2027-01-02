@@ -64,6 +64,34 @@ private fun buildSeekableInputLoadTarget(data: SeekableInputMediaData): String {
 }
 
 /**
+ * Sets the video decoding options shared by the player and the frame preview decoder.
+ */
+internal fun configureVideoDecoding(handle: MPVHandle) {
+    handle.option("hwdec", "auto")
+    if (currentPlatform().let { it is Platform.Windows && it.arch == Arch.AARCH64 }) {
+        // TODO: restore multi-threaded hwdec once FFmpeg fixes the race this works
+        // around: dxva2/d3d11va hwaccels attach the decoder interface ref to
+        // frame->buf[1] in end_frame, and FFmpeg frame threading copies that frame
+        // concurrently (update_thread_context DPB copy). The AVBufferRef publication
+        // is unfenced, so on ARM64's weak memory model the copy can observe the
+        // pointer before the ref contents, yielding a blank ref and crashing
+        // av_buffer_replace (NULL AVBuffer->refcount). x86 TSO hides this.
+        handle.option("hwdec-threads", "1")
+    }
+    handle.option("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
+    // FFmpeg 8 removed the native AV1 software decoder: the remaining "av1" decoder
+    // is a hwaccel-only shim (upstream registers it after the external decoders with
+    // "hwaccel hooks only, so prefer external decoders"). Software AV1 therefore goes
+    // through libdav1d, which is statically linked into our desktop FFmpeg builds.
+    // State the preference explicitly so decoder selection does not silently depend
+    // on FFmpeg's registration order; harmless on runtimes without libdav1d, and the
+    // hwdec path is unaffected (it binds hwaccels to the native "av1" decoder).
+    handle.option("vd", "libdav1d")
+    // workaround for <https://github.com/mpv-player/mpv/issues/14651>
+    handle.option("vd-lavc-film-grain", "cpu")
+}
+
+/**
  * The shared JVM (desktop + Android) mpv backend.
  *
  * All state transitions are owned by [AbstractMediampPlayer] (the single-writer machine of
@@ -464,26 +492,7 @@ abstract class JvmMpvMediampPlayer(
             else -> {}
         }
 
-        handle.option("hwdec", "auto")
-        if (currentPlatform().let { it is Platform.Windows && it.arch == Arch.AARCH64 }) {
-            // TODO: restore multi-threaded hwdec once FFmpeg fixes the race this works
-            // around: dxva2/d3d11va hwaccels attach the decoder interface ref to
-            // frame->buf[1] in end_frame, and FFmpeg frame threading copies that frame
-            // concurrently (update_thread_context DPB copy). The AVBufferRef publication
-            // is unfenced, so on ARM64's weak memory model the copy can observe the
-            // pointer before the ref contents, yielding a blank ref and crashing
-            // av_buffer_replace (NULL AVBuffer->refcount). x86 TSO hides this.
-            handle.option("hwdec-threads", "1")
-        }
-        handle.option("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
-        // FFmpeg 8 removed the native AV1 software decoder: the remaining "av1" decoder
-        // is a hwaccel-only shim (upstream registers it after the external decoders with
-        // "hwaccel hooks only, so prefer external decoders"). Software AV1 therefore goes
-        // through libdav1d, which is statically linked into our desktop FFmpeg builds.
-        // State the preference explicitly so decoder selection does not silently depend
-        // on FFmpeg's registration order; harmless on runtimes without libdav1d, and the
-        // hwdec path is unaffected (it binds hwaccels to the native "av1" decoder).
-        handle.option("vd", "libdav1d")
+        configureVideoDecoding(handle)
         handle.option("input-default-bindings", "no")
         handle.option("volume-max", "200")
 
@@ -491,8 +500,6 @@ abstract class JvmMpvMediampPlayer(
         val cacheMegs = if (limitDemuxer()) 32 else 64
         handle.option("demuxer-max-bytes", "${cacheMegs * 1024 * 1024}")
         handle.option("demuxer-max-back-bytes", "${cacheMegs * 1024 * 1024}")
-        // workaround for <https://github.com/mpv-player/mpv/issues/14651>
-        handle.option("vd-lavc-film-grain", "cpu")
 
         // Last before initialize(), so user options win over the defaults above and
         // pre-initialization-only options can still be set.
