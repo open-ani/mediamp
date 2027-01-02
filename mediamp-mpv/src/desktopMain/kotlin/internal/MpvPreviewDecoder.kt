@@ -15,6 +15,7 @@ import org.openani.mediamp.io.SeekableInput
 import org.openani.mediamp.mpv.MPVHandle
 import org.openani.mediamp.mpv.MPVLog
 import org.openani.mediamp.mpv.RenderUpdateListener
+import org.openani.mediamp.mpv.configureVideoDecoding
 import org.openani.mediamp.source.MediaData
 import org.openani.mediamp.source.SeekableInputMediaData
 import org.openani.mediamp.source.UriMediaData
@@ -31,11 +32,15 @@ private const val FRAME_PREVIEW_LOAD_TARGET_PREFIX = "mediamp://frame_preview/"
  * instance only ever decodes single keyframes while paused, and the player's default
  * cache would read ahead tens of MB after every scrub seek, which is hostile to
  * torrent-backed [SeekableInputMediaData] sources.
+ *
+ * @param configureOptions called after the options below are set and right before
+ *   `mpv_initialize`, so the options it sets win.
  */
 internal class MpvPreviewDecoder(
     context: Any,
     private val ringBackend: MpvSurfaceBackend,
     provisioning: MpvRenderContextProvisioning,
+    private val configureOptions: (MPVHandle) -> Unit,
 ) : AutoCloseable {
     val handle = MPVHandle(context)
 
@@ -77,13 +82,7 @@ internal class MpvPreviewDecoder(
         // HDR -> SDR tone-mapping, same as the main player (see there for the full
         // rationale) — without it HDR sources produce near-black thumbnails.
         handle.option("gpu-dumb-mode", "no")
-        handle.option("hwdec", "auto")
-        handle.option("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
-        // Prefer libdav1d for software AV1 — same rationale as the main player (see
-        // JvmMpvMediampPlayer.configureNativeHandle).
-        handle.option("vd", "libdav1d")
-        // workaround for <https://github.com/mpv-player/mpv/issues/14651>
-        handle.option("vd-lavc-film-grain", "cpu")
+        configureVideoDecoding(handle)
 
         // Preview-specific: no audio/subtitles, start paused, and bound how much data a
         // single keyframe seek may pull in (the player default of 64 MB would be read
@@ -93,6 +92,8 @@ internal class MpvPreviewDecoder(
         handle.option("pause", "yes")
         handle.option("demuxer-max-bytes", "${8 * 1024 * 1024}")
         handle.option("demuxer-max-back-bytes", "${4 * 1024 * 1024}")
+
+        configureOptions(handle)
 
         handle.initialize()
 

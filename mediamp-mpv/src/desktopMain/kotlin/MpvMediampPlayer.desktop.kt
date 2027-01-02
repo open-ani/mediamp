@@ -42,6 +42,24 @@ actual class MpvMediampPlayer(
      */
     mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
     /**
+     * Optional hook to customize the mpv instance that decodes frame previews
+     * ([org.openani.mediamp.features.FramePreview]). That instance is separate from the player's:
+     * it opens its own connections and decoders, and neither `configureOptions` nor options set on
+     * the player's handle reach it. Whatever decides whether the media can be loaded and decoded
+     * usually has to match, e.g. the proxy:
+     * ```
+     * configurePreviewOptions = { preview, player ->
+     *     player.getPropertyString("http-proxy")?.let { preview.option("http-proxy", it) }
+     * }
+     * ```
+     * Invoked on a background thread for every media that previews are requested for, after
+     * Mediamp's defaults for previews are set and right before `mpv_initialize`, so `preview` only
+     * accepts [MPVHandle.option]. `player` is the player's own handle, for reading its current
+     * options. Do not initialize or close either handle, and leave the options that make it a
+     * preview alone (`vo`, `pause`, `aid`, `sid`).
+     */
+    internal val configurePreviewOptions: ((preview: MPVHandle, player: MPVHandle) -> Unit)? = null,
+    /**
      * Optional hook to customize mpv options (e.g. `demuxer-max-bytes`, `cache-secs`) right
      * before the native handle is initialized. See [JvmMpvMediampPlayer] for details.
      */

@@ -127,7 +127,9 @@ internal class MpvFramePreview(
             // NonCancellable: decoder creation is expensive shared state; a cancelled first
             // request must not abort it half-way (the next request reuses the session).
             withContext(NonCancellable) {
-                val decoder = MpvPreviewDecoder(context, ringBackend, provisioning)
+                val decoder = MpvPreviewDecoder(context, ringBackend, provisioning) { preview ->
+                    player.configurePreviewOptions?.invoke(preview, player.handle)
+                }
                 try {
                     PreviewSession(data, decoder, scope)
                 } catch (e: Throwable) {

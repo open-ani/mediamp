@@ -389,6 +389,19 @@ val player = MpvMediampPlayer(context, coroutineContext) { handle ->
 }
 ```
 
+On Desktop, mpv decodes frame previews in a separate instance, which the hook above does not
+reach. Pass `configurePreviewOptions` to customize that one. For example, previews open their own
+connections, so they need the player's proxy too:
+
+```kotlin
+val player = MpvMediampPlayer(
+    context, coroutineContext,
+    configurePreviewOptions = { preview, player ->
+        player.getPropertyString("http-proxy")?.let { preview.option("http-proxy", it) }
+    },
+)
+```
+
 ```kotlin
 // On iOS: AVFoundation keeps buffering settings on each AVPlayerItem
 val player = AVKitMediampPlayer(

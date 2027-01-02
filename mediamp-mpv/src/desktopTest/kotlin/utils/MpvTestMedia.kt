@@ -192,7 +192,13 @@ internal class RangeFileServer(
         start()
     }
 
-    val url: String get() = "http://127.0.0.1:${server.address.port}/clip.mp4"
+    val url: String get() = "$proxyUrl/clip.mp4"
+
+    /**
+     * Address of this server as an HTTP proxy. A proxy request names the full URL and the server
+     * only looks at its path, so it answers `http://<any host>/clip.mp4` with the file.
+     */
+    val proxyUrl: String get() = "http://127.0.0.1:${server.address.port}"
 
     override fun close() {
         server.stop(0)

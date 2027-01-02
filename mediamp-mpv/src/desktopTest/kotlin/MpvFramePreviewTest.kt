@@ -18,6 +18,7 @@ import org.openani.mediamp.features.PreviewFrame
 import org.openani.mediamp.io.SeekableInput
 import org.openani.mediamp.mpv.internal.AsyncClosingFramePreview
 import org.openani.mediamp.mpv.utils.MpvTestMedia
+import org.openani.mediamp.mpv.utils.RangeFileServer
 import org.openani.mediamp.source.MediaData
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.SeekableInputMediaData
@@ -27,6 +28,7 @@ import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -182,6 +184,39 @@ class MpvFramePreviewTest {
                 assertDominantColor(small, "red") { r, _, b -> r > 180 && b < 80 }
             } finally {
                 player.close()
+            }
+        }
+    }
+
+    /**
+     * `configurePreviewOptions` reaches the preview decoder before its `mpv_initialize`, after
+     * Mediamp's defaults, and can read the player's current options. Shown with the http proxy:
+     * the media host does not exist, so a frame can only have come through the proxy.
+     */
+    @Test
+    fun `configurePreviewOptions customizes the preview decoder`() {
+        if (!prepareOrSkip()) return
+        var previewHandle: MPVHandle? = null
+        RangeFileServer(generateColorVideo()!!).use { proxy ->
+            runBlocking(Dispatchers.Default) {
+                val player = createHeadlessPlayer(coroutineContext) { preview, player ->
+                    assertNull(previewHandle, "called once per media")
+                    previewHandle = preview
+                    preview.option("demuxer-max-bytes", "${16 * 1024 * 1024}") // overrides the preview default
+                    preview.option("http-proxy", assertNotNull(player.getPropertyString("http-proxy")))
+                }
+                try {
+                    // Set on the handle after construction, so only the live value has it.
+                    (player.impl as MPVHandle).option("http-proxy", proxy.proxyUrl)
+                    player.setMediaData(UriMediaData("http://media.invalid/clip.mp4"))
+                    val preview = assertNotNull(player.features[FramePreview.Key])
+                    assertNull(previewHandle, "the decoder is only created once a preview is requested")
+                    val blue = assertNotNull(preview.getPreviewFrame(4_000, 160, 160), "no frame through the proxy")
+                    assertDominantColor(blue, "blue") { r, _, b -> b > 180 && r < 80 }
+                    assertEquals(16 * 1024 * 1024, previewHandle?.getPropertyInt("demuxer-max-bytes"))
+                } finally {
+                    player.close()
+                }
             }
         }
     }
@@ -447,9 +482,15 @@ class MpvFramePreviewTest {
  * of the Swing EDT (these tests never call playback commands, only setMediaData/close, which
  * are callable from any thread).
  */
-private fun createHeadlessPlayer(parentCoroutineContext: CoroutineContext): MpvMediampPlayer {
+private fun createHeadlessPlayer(
+    parentCoroutineContext: CoroutineContext,
+    configurePreviewOptions: ((preview: MPVHandle, player: MPVHandle) -> Unit)? = null,
+): MpvMediampPlayer {
     val main = Dispatchers.Default.limitedParallelism(1)
-    return MpvMediampPlayer(Any(), parentCoroutineContext, mainDispatcher = main).also {
+    return MpvMediampPlayer(
+        Any(), parentCoroutineContext, mainDispatcher = main,
+        configurePreviewOptions = configurePreviewOptions,
+    ).also {
         check(it.createRenderContext()) { "Could not create the headless preview renderer" }
     }
 }
