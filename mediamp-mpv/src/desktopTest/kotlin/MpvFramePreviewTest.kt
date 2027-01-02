@@ -18,6 +18,7 @@ import org.openani.mediamp.features.PreviewFrame
 import org.openani.mediamp.io.SeekableInput
 import org.openani.mediamp.mpv.internal.AsyncClosingFramePreview
 import org.openani.mediamp.mpv.utils.MpvTestMedia
+import org.openani.mediamp.mpv.utils.RangeFileServer
 import org.openani.mediamp.source.MediaData
 import org.openani.mediamp.source.MediaExtraFiles
 import org.openani.mediamp.source.SeekableInputMediaData
@@ -182,6 +183,29 @@ class MpvFramePreviewTest {
                 assertDominantColor(small, "red") { r, _, b -> r > 180 && b < 80 }
             } finally {
                 player.close()
+            }
+        }
+    }
+
+    /**
+     * The preview decoder opens its own connections, so it must use the main player's proxy.
+     * The media host does not exist, so a frame can only have come through the proxy.
+     */
+    @Test
+    fun `network media is loaded through the http proxy of the main player`() {
+        if (!prepareOrSkip()) return
+        RangeFileServer(generateColorVideo()!!).use { proxy ->
+            runBlocking(Dispatchers.Default) {
+                val player = createHeadlessPlayer(coroutineContext)
+                try {
+                    (player.impl as MPVHandle).option("http-proxy", proxy.proxyUrl)
+                    player.setMediaData(UriMediaData("http://media.invalid/clip.mp4"))
+                    val preview = assertNotNull(player.features[FramePreview.Key])
+                    val blue = assertNotNull(preview.getPreviewFrame(4_000, 160, 160), "no frame through the proxy")
+                    assertDominantColor(blue, "blue") { r, _, b -> b > 180 && r < 80 }
+                } finally {
+                    player.close()
+                }
             }
         }
     }

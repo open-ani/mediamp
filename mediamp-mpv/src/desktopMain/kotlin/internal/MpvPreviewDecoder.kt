@@ -31,11 +31,15 @@ private const val FRAME_PREVIEW_LOAD_TARGET_PREFIX = "mediamp://frame_preview/"
  * instance only ever decodes single keyframes while paused, and the player's default
  * cache would read ahead tens of MB after every scrub seek, which is hostile to
  * torrent-backed [SeekableInputMediaData] sources.
+ *
+ * @param httpProxy the main player's `http-proxy`. This instance opens its own connections, so
+ *   it has to take the same route: the media may only be reachable through the proxy.
  */
 internal class MpvPreviewDecoder(
     context: Any,
     private val ringBackend: MpvSurfaceBackend,
     provisioning: MpvRenderContextProvisioning,
+    private val httpProxy: String?,
 ) : AutoCloseable {
     val handle = MPVHandle(context)
 
@@ -93,6 +97,7 @@ internal class MpvPreviewDecoder(
         handle.option("pause", "yes")
         handle.option("demuxer-max-bytes", "${8 * 1024 * 1024}")
         handle.option("demuxer-max-back-bytes", "${4 * 1024 * 1024}")
+        if (!httpProxy.isNullOrEmpty()) handle.option("http-proxy", httpProxy)
 
         handle.initialize()
 
